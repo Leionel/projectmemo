@@ -9,6 +9,7 @@ import { ClockIcon, PaperclipIcon, CheckIcon } from '../components/PMIcons';
 import { PMColors, PMSpacing, PMRadius } from '../common/DesignTokens';
 import { MissionService } from '../services/MissionService';
 import { NativeMaterialService } from '../services/NativeMaterialService';
+import { AttachmentService } from '../services/AttachmentService';
 import { NativeMaterialDraft, NativeMaterialPreview } from '../models/NativeMaterial';
 import { nativeMaterialFormat, nativeMaterialMime, nativeMaterialPreview, nativeMaterialLimit } from '../common/NativeMaterialContract';
 import { copyPickedFile, removePickedCopy } from '../common/PickedFile';
@@ -56,6 +57,7 @@ struct OutcomeWorkbenchPage {
   private missionId: string = '';
   private service: MissionService = new MissionService();
   private nativeService: NativeMaterialService = new NativeMaterialService();
+  private attachmentService: AttachmentService = new AttachmentService();
   private visible: boolean = false;
   private generation: number = 0;
   private timer: number = -1;
@@ -246,7 +248,7 @@ struct OutcomeWorkbenchPage {
     try {
       const options = new picker.DocumentSelectOptions();
       options.maxSelectNumber = 1;
-      options.fileSuffixFilters = ['TXT|.txt', 'Markdown|.md', 'CSV|.csv', 'Word|.docx', 'Excel|.xlsx'];
+      options.fileSuffixFilters = ['TXT|.txt', 'Markdown|.md', 'CSV|.csv', 'Word|.docx', 'Excel|.xlsx', 'PDF|.pdf', '图片|.png,.jpg,.jpeg,.webp'];
       const uris = await new picker.DocumentViewPicker().select(options);
       if (uris.length === 0) return;
       this.loadNativeFile(uris[0], '');
@@ -264,7 +266,19 @@ struct OutcomeWorkbenchPage {
     try {
       if (name === '') { const parts = uri.split('?')[0].split('/'); name = decodeURIComponent(parts[parts.length - 1] ?? '材料'); }
       const format = nativeMaterialFormat(name);
-      if (format === 'UNSUPPORTED') throw new ApiError('MATERIAL_FORMAT', '请选择 TXT、Markdown、普通 CSV、DOCX 或 XLSX 文件');
+      if (format === 'UNSUPPORTED') throw new ApiError('MATERIAL_FORMAT', '请选择 TXT、Markdown、CSV、DOCX、XLSX、PDF 或常见图片文件');
+      if (format === 'PDF' || format === 'IMAGE') {
+        // 二进制原件只作为项目附件保留，不进入文本解析或模型通道。
+        let bytes = -1;
+        try { bytes = fileIo.statSync(uri).size; } catch (_e) { bytes = -1; }
+        if (bytes === 0) throw new ApiError('MATERIAL_SIZE_LIMIT', '文件为空，请重新选择');
+        if (bytes > nativeMaterialLimit(format)) throw new ApiError('MATERIAL_SIZE_LIMIT', format === 'PDF' ? 'PDF 文件需在 20MB 以内' : '图片需在 10MB 以内');
+        localPath = copyPickedFile(context.cacheDir, uri, nativeMaterialLimit(format));
+        const uploaded = await this.attachmentService.upload(this.projectId, localPath, name, nativeMaterialMime(format));
+        if (!this.current(generation, token)) return;
+        this.notice = uploaded.isDuplicate ? '这份附件已在项目中保留，未重复上传。' : '已作为项目附件保存，可在项目材料中查看原件。';
+        return;
+      }
       localPath = copyPickedFile(context.cacheDir, uri, nativeMaterialLimit(format));
       const size = fileIo.statSync(localPath).size;
       if (size === 0 || size > nativeMaterialLimit(format)) throw new ApiError('MATERIAL_SIZE_LIMIT', format === 'DOCX' || format === 'XLSX' ? 'Office 文件需在 2MB 以内' : '文本材料需在 64KB 以内');

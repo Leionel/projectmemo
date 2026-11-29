@@ -3,6 +3,12 @@ import { LoginInput, LoginResponse, MeResponse, AccountCapabilities, RegisterInp
 import { ApiError } from '../models/Project';
 import { SessionStore } from './SessionStore';
 
+/** 注销请求体：服务端要求输入当前密码并显式确认。 */
+class DeleteAccountInput {
+  password: string = '';
+  confirmText: string = '确认注销';
+}
+
 export class AuthService {
   private client: ApiClient = new ApiClient();
 
@@ -24,6 +30,13 @@ export class AuthService {
   async logout(): Promise<void> {
     await this.client.post<Object>('/api/auth/logout', undefined);
     await SessionStore.clearSession();
+  }
+
+  /** 自助注销账号：服务端删除账号与会话，客户端在成功后清理本地会话与桌面卡片快照。 */
+  async deleteAccount(password: string): Promise<void> {
+    const input: DeleteAccountInput = new DeleteAccountInput();
+    input.password = password;
+    await this.client.post<Object>('/api/auth/delete-account', input);
   }
 
   /**

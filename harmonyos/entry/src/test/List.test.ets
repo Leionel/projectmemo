@@ -20,6 +20,7 @@ import workStateBadgeTest from './WorkStateBadge.test';
 import missionRecoveryRegressionTest from './MissionRecoveryRegression.test';
 import missionWorkbenchTest from './MissionWorkbench.test';
 import nativeMaterialContractTest from './NativeMaterialContract.test';
+import privacyConsentContractTest from './PrivacyConsentContract.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -44,6 +45,7 @@ export default function testsuite() {
   missionRecoveryRegressionTest();
   missionWorkbenchTest();
   nativeMaterialContractTest();
+  privacyConsentContractTest();
 }
 
 

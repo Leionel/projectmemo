@@ -2,6 +2,7 @@ import { AuthService } from '../services/AuthService';
 import { AccountCapabilities, RegisterInput, AccountEmailInput, AccountMessage } from '../models/Auth';
 import { ApiError } from '../models/Project';
 import { buildRegisterInput, registrationError, accountEmailError, loginIdentifierError, loginErrorMessage } from '../common/AccountContract';
+import { shouldLoadAuthCapabilities } from '../common/PrivacyConsentContract';
 import { PMColors, PMSpacing, PMFontSize, PMRadius, PMFontFamily } from '../common/DesignTokens';
 
 @Component
@@ -18,12 +19,24 @@ export struct LoginView {
   @State successMessage: string = '';
   @State mailStatus: string = '';
   @State capabilities: AccountCapabilities = new AccountCapabilities();
+  @StorageProp('pm.privacyAccepted') @Watch('onPrivacyChanged') privacyAccepted: boolean = false;
   public onLoginSuccess?: () => void;
   private authService: AuthService = new AuthService();
   private active: boolean = false;
   private version: number = 0;
 
-  aboutToAppear(): void { this.active = true; this.loadCapabilities(); }
+  aboutToAppear(): void {
+    this.active = true;
+    // 隐私同意是账号服务探测的前置条件：未同意时不发起任何账号网络请求。
+    if (shouldLoadAuthCapabilities(this.privacyAccepted)) {
+      this.loadCapabilities();
+    } else {
+      this.isChecking = false;
+    }
+  }
+  private onPrivacyChanged(): void {
+    if (this.active && this.privacyAccepted) this.loadCapabilities();
+  }
   aboutToDisappear(): void { this.active = false; this.version++; this.password = ''; this.confirmPassword = ''; }
 
   private async loadCapabilities(): Promise<void> {

@@ -11,8 +11,8 @@ export class ApiClient {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
-    // 公开账号接口不附带旧 Token；会话查询与退出仍需认证。
-    if (!path.startsWith('/api/auth/') || path === '/api/auth/me' || path === '/api/auth/logout') {
+    // 公开账号接口不附带旧 Token；会话查询、退出与注销仍需认证。
+    if (!path.startsWith('/api/auth/') || path === '/api/auth/me' || path === '/api/auth/logout' || path === '/api/auth/delete-account') {
       const token = SessionStore.getToken();
       if (token !== '' && token.length > 0) {
         headers['Authorization'] = `Bearer ${token}`;

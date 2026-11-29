@@ -72,5 +72,11 @@ export async function deleteAttachmentFile(storageKey: string): Promise<void> {
 
 // 上传进程在文件落盘后、数据库提交前崩溃时，文件仍属于原项目的存储命名空间。
 export async function listProjectAttachmentFiles(projectId: string): Promise<string[]> {
-  return (await fs.promises.readdir(getAttachmentStorageDir())).filter(name => name.startsWith(`${projectId}_`));
+  return listAttachmentFilesForNamespaces([projectId]);
+}
+
+export async function listAttachmentFilesForNamespaces(namespaces: string[]): Promise<string[]> {
+  if (namespaces.length === 0) return [];
+  const prefixes = namespaces.map(namespace => namespace + "_");
+  return (await fs.promises.readdir(getAttachmentStorageDir())).filter(name => prefixes.some(prefix => name.startsWith(prefix)));
 }

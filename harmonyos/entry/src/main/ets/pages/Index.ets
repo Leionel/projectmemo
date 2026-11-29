@@ -3,6 +3,7 @@ import { alertError } from '../common/ErrorAlert';
 import { PMPageIntro, PMListRow, PMCloseButton } from '../components/PMReferencePrimitives';
 import router from '@ohos.router';
 import promptAction from '@ohos.promptAction';
+import pasteboard from '@ohos.pasteboard';
 import { missionHandoffRoute } from '../common/MissionWidgetContract';
 import preferences from '@ohos.data.preferences';
 import { Project, ApiError, ProjectCreateInput, CompetitionReadiness, ReadinessItem } from '../models/Project';
@@ -18,13 +19,18 @@ import { ActionService } from '../services/ActionService';
 import { MemoryService } from '../services/MemoryService';
 import { SettingsService } from '../services/SettingsService';
 import { SessionStore } from '../services/SessionStore';
-import { AuthService } from '../services/AuthService';
+import { AuthService, AccountQuota } from '../services/AuthService';
 import { WidgetDataService } from '../services/WidgetDataService';
 import { GlobalFocusPanel } from '../components/GlobalFocusPanel';
 import { LoginView } from '../components/LoginView';
+import { LegalDocumentView } from '../components/LegalDocumentView';
+import { PrivacyConsentDialog } from '../components/PrivacyConsentDialog';
+import { DeviceIdentity } from '../common/DeviceIdentity';
+import { deleteAccountConfirmError } from '../common/PrivacyConsentContract';
 import { SplashView } from '../components/SplashView';
 import { OnboardingView } from '../components/OnboardingView';
 import { DateOnly } from '../common/DateOnly';
+import { focusUnfinishedActionCount } from '../common/GlobalFocusPresentation';
 import { ReminderSettingsView } from '../components/ReminderSettingsView';
 import { ReadinessBreakdownSheet } from '../components/ReadinessBreakdownSheet';
 
@@ -63,6 +69,9 @@ class ProjectAggregate {
 }
 
 PersistentStorage.persistProp<boolean>('pm.reduceMotion', false);
+
+const FEEDBACK_CATEGORY_LABELS: string[] = ['问题', '建议', '合规', '其他'];
+const FEEDBACK_CATEGORY_VALUES: string[] = ['BUG', 'SUGGESTION', 'COMPLIANCE', 'OTHER'];
 
 @Entry
 @Component
@@ -159,6 +168,25 @@ struct Index {
   @StorageProp('pm.handoffSeq') @Watch('onHandoffIntent') handoffSeq: number = 0;
   @StorageProp('pendingShareUri') pendingShareUri: string = '';
   @StorageProp('pendingShareName') pendingShareName: string = '';
+  // 冷启动隐私门禁：pm.privacyReady 表示本地同意记录已读取，避免既有用户被闪一次隐私弹窗。
+  @StorageProp('pm.privacyReady') @Watch('onPrivacyStateChanged') privacyReady: boolean = false;
+  @StorageProp('pm.privacyAccepted') @Watch('onPrivacyStateChanged') privacyAccepted: boolean = false;
+  // 账号自助注销的二次确认浮层。
+  @State deleteAccountOpen: boolean = false;
+  @State deleteAccountPassword: string = '';
+  @State deleteAccountConfirmText: string = '';
+  @State deleteAccountBusy: boolean = false;
+  @State deleteAccountError: string = '';
+  // 数据导出与意见反馈
+  @State exportBusy: boolean = false;
+  @State quota: AccountQuota | null = null;
+  @State quotaError: string = '';
+  @State feedbackCategoryIndex: number = 1;
+  @State feedbackContent: string = '';
+  @State feedbackContact: string = '';
+  @State feedbackBusy: boolean = false;
+  @State feedbackError: string = '';
+  private authRestoreStarted: boolean = false;
   private indexVisible: boolean = true;
 
   // 新建项目弹窗状态
@@ -190,8 +218,19 @@ struct Index {
   aboutToAppear(): void {
     SessionStore.onSessionExpired(this.sessionExpiredListener);
 
-    this.checkAndRestoreAuth();
     void this.loadUiPrefs();
+    this.maybeRestoreAuth();
+  }
+
+  private onPrivacyStateChanged(): void {
+    this.maybeRestoreAuth();
+  }
+
+  /** 隐私同意记录就绪并已同意后才恢复会话、发起账号网络请求。 */
+  private maybeRestoreAuth(): void {
+    if (this.authRestoreStarted || !this.privacyReady || !this.privacyAccepted) return;
+    this.authRestoreStarted = true;
+    this.checkAndRestoreAuth();
   }
 
   private async loadUiPrefs(): Promise<void> {
@@ -351,6 +390,7 @@ struct Index {
       this.showReadinessSheet = false;
       return true;
     }
+    if (this.deleteAccountOpen) { this.closeDeleteAccount(); return true; }
     if (this.showCreateDialog) {
       this.closeCreateDialog();
       return true;
@@ -1579,7 +1619,7 @@ struct Index {
             .backgroundColor(this.taskTabFilter === 'REMINDERS' ? PMColors.BRAND_LIGHT : PMColors.SURFACE)
             .fontColor(this.taskTabFilter === 'REMINDERS' ? PMColors.BRAND : PMColors.INK_SECONDARY)
             .accessibilitySelected(this.taskTabFilter === 'REMINDERS').onClick(() => { this.taskTabFilter = 'REMINDERS'; })
-          Button(`待办行动 ${this.allActions.filter((a: ActionItem) => a.status !== 'DONE' && a.status !== 'CANCELLED' && !a.isSimulated).length}`, { type: ButtonType.Normal })
+          Button(`待办行动 ${focusUnfinishedActionCount(this.allActions.filter((a: ActionItem) => !a.isSimulated).map((a: ActionItem) => a.status))}`, { type: ButtonType.Normal })
             .layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(11).fontSize(14)
             .backgroundColor(this.taskTabFilter === 'ACTIONS' ? PMColors.BRAND_LIGHT : PMColors.SURFACE)
             .fontColor(this.taskTabFilter === 'ACTIONS' ? PMColors.BRAND : PMColors.INK_SECONDARY)
@@ -2150,6 +2190,45 @@ struct Index {
       this.InfoSheetRow('会话状态', '有效', PMColors.SUCCESS)
       this.InfoSheetRow('服务端地址', Constants.BASE_URL, PMColors.INK_PRIMARY)
 
+      if (this.quota !== null) {
+        this.InfoSheetRow('今日云端额度', this.quota.accountLimitApplies === false ? '共享平台每日额度' :
+          '已用 ' + this.quota.dailyUsed + ' / ' + this.quota.dailyLimit, PMColors.INK_PRIMARY)
+        if (this.quota.globalProtectionActive) {
+          Text('云模型暂不可用。你仍可记录和查看项目资料。')
+            .fontSize(PMFontSize.CAPTION)
+            .fontColor(PMColors.WARNING)
+            .lineHeight(18)
+            .width('100%')
+        }
+      } else if (this.quotaError !== '') {
+        this.InfoSheetRow('今日云端额度', '暂时无法读取', PMColors.INK_TERTIARY)
+      }
+
+      Row({ space: PMSpacing.SM }) {
+        Button(this.exportBusy ? '正在导出…' : '导出我的数据', { type: ButtonType.Normal })
+          .fontSize(PMFontSize.SECONDARY)
+          .fontColor(PMColors.INK_PRIMARY)
+          .backgroundColor(PMColors.SURFACE_SUBTLE)
+          .border({ width: 1, color: PMColors.BORDER })
+          .borderRadius(PMRadius.SM)
+          .height(40)
+          .layoutWeight(1)
+          .enabled(!this.exportBusy)
+          .accessibilityText('导出我的数据为 JSON 并复制到剪贴板')
+          .onClick(() => { void this.exportMyData(); })
+        Button('意见反馈', { type: ButtonType.Normal })
+          .fontSize(PMFontSize.SECONDARY)
+          .fontColor(PMColors.INK_PRIMARY)
+          .backgroundColor(PMColors.SURFACE_SUBTLE)
+          .border({ width: 1, color: PMColors.BORDER })
+          .borderRadius(PMRadius.SM)
+          .height(40)
+          .layoutWeight(1)
+          .accessibilityText('提交意见反馈')
+          .onClick(() => { this.openFeedback(); })
+      }
+      .width('100%')
+
       Divider().color(PMColors.BORDER_SUBTLE)
 
       Button('退出登录', { type: ButtonType.Normal })
@@ -2167,7 +2246,30 @@ struct Index {
           this.handleLogout();
         })
 
-      Text('退出会撤销会话并清除本地凭证，退出后需重新输入凭据。')
+      Text('下次使用时需要重新登录。')
+        .fontSize(PMFontSize.CAPTION)
+        .fontColor(PMColors.INK_TERTIARY)
+        .lineHeight(18)
+        .width('100%')
+
+      Divider().color(PMColors.BORDER_SUBTLE)
+
+      Button('注销账号', { type: ButtonType.Normal })
+        .fontSize(PMFontSize.BUTTON)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(PMColors.RISK)
+        .backgroundColor(PMColors.SURFACE_SUBTLE)
+        .border({ width: 1, color: PMColors.RISK_BORDER })
+        .borderRadius(PMRadius.SM)
+        .height(44)
+        .width('100%')
+        .accessibilityText('注销账号，需二次确认')
+        .onClick(() => {
+          this.showSettingsSheet = false;
+          this.openDeleteAccount();
+        })
+
+      Text('注销会删除账号和只有你一人的项目。')
         .fontSize(PMFontSize.CAPTION)
         .fontColor(PMColors.INK_TERTIARY)
         .lineHeight(18)
@@ -2176,6 +2278,258 @@ struct Index {
     .width('100%')
     .alignItems(HorizontalAlign.Start)
     .padding({ left: PMSpacing.LG, right: PMSpacing.LG, top: PMSpacing.MD, bottom: PMSpacing.LG })
+  }
+
+  private async exportMyData(): Promise<void> {
+    if (this.exportBusy) return;
+    this.exportBusy = true;
+    try {
+      const json = await this.authService.exportAccountData();
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, json);
+      await pasteboard.getSystemPasteboard().setData(data);
+      promptAction.showToast({ message: '数据副本已复制到剪贴板' });
+    } catch (e) {
+      promptAction.showToast({ message: e instanceof ApiError ? e.message : '导出未完成，请稍后重试' });
+    } finally {
+      this.exportBusy = false;
+    }
+  }
+
+  private async loadAccountQuota(): Promise<void> {
+    this.quotaError = '';
+    try {
+      this.quota = await this.authService.getQuota();
+    } catch (e) {
+      this.quota = null;
+      this.quotaError = e instanceof ApiError ? e.message : '额度暂时无法读取';
+    }
+  }
+
+  private openFeedback(): void {
+    this.feedbackCategoryIndex = 1;
+    this.feedbackContent = '';
+    this.feedbackContact = '';
+    this.feedbackError = '';
+    this.feedbackBusy = false;
+    this.settingsSheetMode = 'feedback';
+  }
+
+  private async submitFeedback(): Promise<void> {
+    if (this.feedbackBusy) return;
+    const content = this.feedbackContent.trim();
+    if (content.length < 5) {
+      this.feedbackError = '请填写至少 5 个字';
+      return;
+    }
+    this.feedbackBusy = true;
+    this.feedbackError = '';
+    try {
+      await this.authService.submitFeedback(FEEDBACK_CATEGORY_VALUES[this.feedbackCategoryIndex], content, this.feedbackContact.trim());
+      this.feedbackContent = '';
+      this.feedbackContact = '';
+      this.showSettingsSheet = false;
+      promptAction.showToast({ message: '反馈已提交' });
+    } catch (e) {
+      this.feedbackError = e instanceof ApiError ? e.message : '反馈提交失败，请稍后重试';
+    } finally {
+      this.feedbackBusy = false;
+    }
+  }
+
+  @Builder
+  private FeedbackChip(label: string, index: number) {
+    Text(label)
+      .fontSize(PMFontSize.SECONDARY)
+      .fontColor(this.feedbackCategoryIndex === index ? PMColors.BRAND : PMColors.INK_SECONDARY)
+      .backgroundColor(this.feedbackCategoryIndex === index ? PMColors.BRAND_LIGHT : PMColors.SURFACE_SUBTLE)
+      .borderRadius(PMRadius.SM)
+      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .accessibilitySelected(this.feedbackCategoryIndex === index)
+      .onClick(() => { this.feedbackCategoryIndex = index; })
+  }
+
+  @Builder
+  private FeedbackSheet() {
+    Column({ space: PMSpacing.MD }) {
+      Row() {
+        Text('意见反馈')
+          .fontSize(PMFontSize.SECTION_TITLE)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(PMColors.INK_PRIMARY)
+          .layoutWeight(1)
+        PMCloseButton({
+          accessibilityLabel: '关闭意见反馈',
+          onAction: (): void => { this.showSettingsSheet = false; }
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: PMSpacing.SM }) {
+        this.FeedbackChip(FEEDBACK_CATEGORY_LABELS[0], 0)
+        this.FeedbackChip(FEEDBACK_CATEGORY_LABELS[1], 1)
+        this.FeedbackChip(FEEDBACK_CATEGORY_LABELS[2], 2)
+        this.FeedbackChip(FEEDBACK_CATEGORY_LABELS[3], 3)
+      }
+      .width('100%')
+
+      TextArea({ text: this.feedbackContent, placeholder: '遇到的问题或建议（5–2000 字）' })
+        .fontSize(PMFontSize.BODY)
+        .height(120)
+        .backgroundColor(PMColors.SURFACE_SUBTLE)
+        .borderRadius(PMRadius.SM)
+        .border({ width: 1, color: PMColors.BORDER })
+        .onChange((value: string) => { this.feedbackContent = value; })
+
+      TextInput({ text: this.feedbackContact, placeholder: '邮箱（选填，用于回复）' })
+        .fontSize(PMFontSize.BODY)
+        .height(44)
+        .backgroundColor(PMColors.SURFACE_SUBTLE)
+        .borderRadius(PMRadius.SM)
+        .border({ width: 1, color: PMColors.BORDER })
+        .onChange((value: string) => { this.feedbackContact = value; })
+
+      if (this.feedbackError !== '') {
+        Text(this.feedbackError).fontSize(PMFontSize.CAPTION).fontColor(PMColors.RISK)
+      }
+
+      Button(this.feedbackBusy ? '提交中…' : '提交反馈', { type: ButtonType.Normal })
+        .fontSize(PMFontSize.BUTTON)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(PMColors.SURFACE)
+        .backgroundColor(this.feedbackBusy ? PMColors.INK_MUTED : PMColors.BRAND)
+        .borderRadius(PMRadius.SM)
+        .height(48)
+        .width('100%')
+        .enabled(!this.feedbackBusy)
+        .onClick(() => { void this.submitFeedback(); })
+    }
+    .width('100%')
+    .padding({ left: PMSpacing.LG, right: PMSpacing.LG, top: PMSpacing.MD, bottom: PMSpacing.LG })
+  }
+
+  private openDeleteAccount(): void {    this.deleteAccountPassword = '';
+    this.deleteAccountConfirmText = '';
+    this.deleteAccountError = '';
+    this.deleteAccountBusy = false;
+    this.deleteAccountOpen = true;
+  }
+
+  private closeDeleteAccount(): void {
+    if (this.deleteAccountBusy) return;
+    this.deleteAccountOpen = false;
+    this.deleteAccountPassword = '';
+    this.deleteAccountConfirmText = '';
+    this.deleteAccountError = '';
+  }
+
+  private async submitDeleteAccount(): Promise<void> {
+    if (this.deleteAccountBusy) return;
+    const invalid: string = deleteAccountConfirmError(this.deleteAccountPassword, this.deleteAccountConfirmText);
+    if (invalid !== '') {
+      this.deleteAccountError = invalid;
+      return;
+    }
+    this.deleteAccountBusy = true;
+    this.deleteAccountError = '';
+    try {
+      await this.authService.deleteAccount(this.deleteAccountPassword);
+      this.deleteAccountPassword = '';
+      this.deleteAccountConfirmText = '';
+      this.deleteAccountOpen = false;
+      // 服务端账号已删除：清本地会话、桌面卡片私有快照并回到登录页。
+      await SessionStore.clearSession();
+      this.handleSessionExpired('账号已注销');
+    } catch (e) {
+      this.deleteAccountError = e instanceof ApiError ? e.message : '注销未完成，请稍后重试';
+    } finally {
+      this.deleteAccountBusy = false;
+    }
+  }
+
+  @Builder
+  private DeleteAccountSheet() {
+    Column() {
+      Scroll() {
+        Column({ space: PMSpacing.SM }) {
+          Text('注销账号')
+            .fontSize(PMFontSize.PAGE_TITLE)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(PMColors.INK_PRIMARY)
+          Text('注销后会立即退出登录。账号和只有你一人的项目将被删除，且无法恢复。多人项目会保留。如果你是唯一所有者，所有权会移交给剩余成员中最早加入的一位。')
+            .fontSize(PMFontSize.BODY)
+            .fontColor(PMColors.INK_SECONDARY)
+            .lineHeight(22)
+            .margin({ top: PMSpacing.XS })
+
+          TextInput({ text: this.deleteAccountPassword, placeholder: '当前密码' })
+            .type(InputType.Password)
+            .onChange((value: string) => { this.deleteAccountPassword = value; })
+            .fontSize(PMFontSize.BODY)
+            .height(48)
+            .backgroundColor(PMColors.SURFACE_SUBTLE)
+            .borderRadius(PMRadius.SM)
+            .border({ width: 1, color: PMColors.BORDER })
+            .margin({ top: PMSpacing.SM })
+
+          TextInput({ text: this.deleteAccountConfirmText, placeholder: '输入「确认注销」' })
+            .onChange((value: string) => { this.deleteAccountConfirmText = value; })
+            .fontSize(PMFontSize.BODY)
+            .height(48)
+            .backgroundColor(PMColors.SURFACE_SUBTLE)
+            .borderRadius(PMRadius.SM)
+            .border({ width: 1, color: PMColors.BORDER })
+
+          if (this.deleteAccountError !== '') {
+            Text(this.deleteAccountError)
+              .fontSize(PMFontSize.BODY)
+              .fontColor(PMColors.RISK)
+          }
+
+          Row() {
+            Button('取消')
+              .type(ButtonType.Normal)
+              .fontSize(PMFontSize.BUTTON)
+              .fontColor(PMColors.INK_SECONDARY)
+              .backgroundColor(PMColors.SURFACE_SUBTLE)
+              .border({ width: 1, color: PMColors.BORDER })
+              .borderRadius(PMRadius.SM)
+              .height(48)
+              .enabled(!this.deleteAccountBusy)
+              .onClick(() => { this.closeDeleteAccount(); })
+
+            Button(this.deleteAccountBusy ? '注销中…' : '确认注销')
+              .type(ButtonType.Normal)
+              .fontSize(PMFontSize.BUTTON)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(PMColors.SURFACE)
+              .backgroundColor(PMColors.RISK)
+              .borderRadius(PMRadius.SM)
+              .height(48)
+              .margin({ left: PMSpacing.MD })
+              .enabled(!this.deleteAccountBusy)
+              .onClick(() => { void this.submitDeleteAccount(); })
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.End)
+          .margin({ top: PMSpacing.MD })
+        }
+        .width('100%')
+        .padding(PMSpacing.LG)
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .scrollBar(BarState.Off)
+      .constraintSize({ maxHeight: '90%' })
+      .backgroundColor(PMColors.SURFACE)
+      .borderRadius(PMRadius.LG)
+      .border({ width: 1, color: PMColors.BORDER })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor(PMColors.SCRIM)
+    .justifyContent(FlexAlign.Center)
+    .padding({ left: PMSpacing.LG, right: PMSpacing.LG })
   }
 
   @Builder
@@ -2460,6 +2814,7 @@ struct Index {
         .onClick(() => {
           this.settingsSheetMode = 'account';
           this.showSettingsSheet = true;
+          void this.loadAccountQuota();
         })
         .accessibilityText('账号详情，点击查看会话状态并退出登录')
 
@@ -2553,7 +2908,11 @@ struct Index {
 
           Divider().color(PMColors.BORDER_SUBTLE)
 
-          this.SettingsNavRow('关于忆程', '版本 · 平台 · 产品说明', '', PMColors.INK_TERTIARY, PMColors.SURFACE_SUBTLE, 'about')
+          this.SettingsNavRow('关于忆程', '版本与平台', '', PMColors.INK_TERTIARY, PMColors.SURFACE_SUBTLE, 'about')
+          Divider().color(PMColors.BORDER_SUBTLE)
+          this.SettingsNavRow('隐私政策', '', '', PMColors.INK_TERTIARY, PMColors.SURFACE_SUBTLE, 'privacy')
+          Divider().color(PMColors.BORDER_SUBTLE)
+          this.SettingsNavRow('用户服务协议', '', '', PMColors.INK_TERTIARY, PMColors.SURFACE_SUBTLE, 'terms')
         }
         .width('100%')
         .padding({ left: PMSpacing.LG, right: PMSpacing.LG })
@@ -2587,12 +2946,17 @@ struct Index {
       this.ApiSheet()
     } else if (this.settingsSheetMode === 'account') {
       this.AccountSheet()
+    } else if (this.settingsSheetMode === 'feedback') {
+      this.FeedbackSheet()
     } else if (this.settingsSheetMode === 'device') {
       this.DeviceSheet()
     } else if (this.settingsSheetMode === 'data') {
       this.DataSheet()
     } else if (this.settingsSheetMode === 'principles') {
       this.PrinciplesSheet()
+    } else if (this.settingsSheetMode === 'privacy' || this.settingsSheetMode === 'terms') {
+      LegalDocumentView({ kind: this.settingsSheetMode, onClose: () => { this.showSettingsSheet = false; } })
+        .constraintSize({ maxHeight: 640 })
     } else if (this.settingsSheetMode === 'about') {
       this.AboutSheet()
     }
@@ -2914,7 +3278,17 @@ struct Index {
   // ----------------------------------------------------
   build() {
     Stack() {
-    if (this.isCheckingAuth) {
+    if (!this.privacyReady) {
+      SplashView()
+        .transition(TransitionEffect.OPACITY)
+    } else if (!this.privacyAccepted) {
+      PrivacyConsentDialog({
+        onAccepted: () => {
+          void DeviceIdentity.init(getContext(this));
+        }
+      })
+        .transition(TransitionEffect.OPACITY)
+    } else if (this.isCheckingAuth) {
       SplashView()
         .transition(TransitionEffect.OPACITY)
     } else if (!this.isAuthenticated && !this.onboardingSeen) {
@@ -2978,7 +3352,7 @@ struct Index {
                   Text('选择项目，进入原委托的成果页预览后加入').fontSize(12).fontColor(PMColors.INK_SECONDARY)
                 }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                 Button('选择项目').onClick(() => { this.currentMainTabIndex = 0; })
-                Button('取消').onClick(() => { AppStorage.setOrCreate<string>('pendingShareUri', ''); AppStorage.setOrCreate<string>('pendingShareName', ''); })
+                Button('取消').onClick(() => { AppStorage.setOrCreate<string>('pendingShareUri', ''); AppStorage.setOrCreate<string>('pendingShareName', ''); AppStorage.setOrCreate<string>('pendingShareMime', ''); })
               }.padding(12).backgroundColor(PMColors.SURFACE_SUBTLE).borderRadius(12).margin({ left: 14, right: 14, bottom: 10 })
             }
             if (this.searchOpen && this.currentMainTabIndex < 3) {
@@ -3058,6 +3432,11 @@ struct Index {
             this.showReadinessSheet = false;
           }
         })
+      }
+
+      // 账号自助注销：密码 + 确认文本二次确认。
+      if (this.deleteAccountOpen) {
+        this.DeleteAccountSheet()
       }
 
       // 全局记忆新增：先选归属项目，其余与项目内「记录」一致

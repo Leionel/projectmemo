@@ -57,6 +57,7 @@ enum InterventionStatus {
 enum ActionStatus {
   TODO
   DOING
+  BLOCKED
   DONE
   CANCELLED
 }
@@ -134,6 +135,7 @@ model Project {
   mergeReceipts MemoryMergeReceipt[]
   actionReminders ActionReminder[]
   reminderRequests ActionReminderRequest[]
+  shareSnapshots ProjectShareSnapshot[]
 
   @@index([updatedAt])
   @@index([archivedAt])
@@ -1033,9 +1035,64 @@ model User {
   memoryPolicy UserMemoryPolicy?
   memoryControlReceipts UserMemoryControlReceipt[]
   intakeDrafts ProjectIntakeDraft[]
+  /// Huawei Account Kit 主体预留：企业主体开通后回填华为 UnionID，当前登录不依赖它。
+  huaweiUnionId String? @unique
+  pushTokens DevicePushToken[]
+  feedbackReports FeedbackReport[]
 
   @@index([username])
 }
+
+/// 端侧推送令牌：当前只登记设备与归属用户，Push Kit 未配置时 dispatch 安全跳过。
+model DevicePushToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform  String   @default("HARMONY")
+  pushToken String   @unique
+  deviceKey String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, platform])
+}
+
+/// 应用内意见反馈：只保存用户主动提交的正文与可选联系方式，供审核整改与产品迭代。
+model FeedbackReport {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category  String   @default("SUGGESTION") // BUG | SUGGESTION | COMPLIANCE | OTHER
+  content   String
+  contact   String?
+  client    String   @default("harmony")
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
+/// 网关级每日云调用硬熔断计数器：按北京时间自然日单行累计，跨用户共享上限。
+model GlobalCloudDailyUsage {
+  day       String   @id
+  used      Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+/// 7 天有效的 Web 只读进展快照：快照内容是脱敏后的展示数据，不含账号、附件或个人记忆。
+model ProjectShareSnapshot {
+  id              String    @id @default(cuid())
+  projectId       String
+  project         Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdByUserId String
+  token           String    @unique
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  snapshotJson    Json
+  createdAt       DateTime  @default(now())
+
+  @@index([projectId, createdAt])
+}
+
 
 // User-owned work guidance, not project facts or tool authorization.
 model AgentDirectiveEvent {

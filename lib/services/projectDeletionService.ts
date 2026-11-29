@@ -2,10 +2,11 @@ import { db } from "@/lib/db";
 import { AppError } from "@/lib/api";
 import { record } from "@/lib/conversation/repository";
 import { invalidateContinuityConsumers } from "@/lib/continuity/invalidation";
-import { deleteAttachmentFile, listProjectAttachmentFiles } from "@/lib/storage/attachmentStorage";
+import { deleteAttachmentFile, listAttachmentFilesForNamespaces, listProjectAttachmentFiles } from "@/lib/storage/attachmentStorage";
 
 // 清理责任复用 AgentRun 的原幂等回执，projectId=null 使无正文回执在项目级联后仍可查询。
 const provider = "project-deletion-v1";
+export const ACCOUNT_DELETION_PROVIDER = "account-deletion-v1";
 function identity(ownerId: string, projectId: string) { return `${ownerId}:${projectId}`; }
 function view(run: { id: string; resultJson: unknown }) {
   const result = record(run.resultJson);
@@ -60,7 +61,7 @@ export async function requestProjectDeletion(ownerId: string, projectId: string,
 
 /** 有界清理加入原 Worker；文件移除幂等，失败保留清单及原回执，不先丢失清理身份。 */
 export async function processProjectDeletions(limit = 5, removeFile = deleteAttachmentFile, now = Date.now()) {
-  const runs = await db.agentRun.findMany({ where: { provider, status: "PARTIAL", OR: [
+  const runs = await db.agentRun.findMany({ where: { provider: { in: [provider, ACCOUNT_DELETION_PROVIDER] }, status: "PARTIAL", OR: [
     { confirmedAt: null }, { confirmedAt: { lt: new Date(now - 300_000) } },
   ] }, orderBy: { createdAt: "asc" }, take: limit });
   for (const run of runs) {
@@ -68,7 +69,17 @@ export async function processProjectDeletions(limit = 5, removeFile = deleteAtta
     const acquired = await db.agentRun.updateMany({ where: { id: run.id, status: "PARTIAL", confirmedAt: run.confirmedAt }, data: { confirmedAt: lease } });
     if (!acquired.count) continue;
     const trace = record(run.trace), result = record(run.resultJson);
-    const files = Array.isArray(trace.files) ? trace.files.filter((key): key is string => typeof key === "string") : [];
+    const listed = Array.isArray(trace.files) ? trace.files.filter((key): key is string => typeof key === "string") : [];
+    const namespaces = Array.isArray(trace.namespaces) ? trace.namespaces.filter((key): key is string => typeof key === "string") : [];
+    let files: string[];
+    try {
+      files = [...new Set([...listed, ...await listAttachmentFilesForNamespaces(namespaces)])];
+    } catch {
+      await db.agentRun.updateMany({ where: { id: run.id, status: "PARTIAL", confirmedAt: lease }, data: {
+        resultJson: { status: "PENDING", filesRemaining: listed.length, attempts: Number(result.attempts ?? 0) + 1, reason: "DIRECTORY_SCAN_PENDING" },
+      } });
+      continue;
+    }
     const remaining: string[] = files.slice(50);
     let failedFiles = 0;
     for (const file of files.slice(0, 50)) {
@@ -78,7 +89,7 @@ export async function processProjectDeletions(limit = 5, removeFile = deleteAtta
       const current = await tx.agentRun.findUnique({ where: { id: run.id } });
       if (!current || current.confirmedAt?.getTime() !== lease.getTime() || current.status !== "PARTIAL") return;
       const projectId = String(trace.deletedProjectId);
-      if (!remaining.length) {
+      if (!remaining.length && run.provider === provider) {
         const project = await tx.project.findUnique({ where: { id: projectId } });
         if (project && !project.deletionRequestedAt) throw new AppError("DELETION_FENCE_MISSING", "清除状态不一致，未继续删除", 409);
         // 已停止的原委托/来源/派生项目对象沿原外键级联清除；不删除账户个人记忆。
@@ -87,7 +98,7 @@ export async function processProjectDeletions(limit = 5, removeFile = deleteAtta
       }
       // 文件故障沿原五分钟过期租约退避，避免最早的失败项目占满每一轮清理批次。
       await tx.agentRun.update({ where: { id: run.id }, data: { status: remaining.length ? "PARTIAL" : "SUCCESS", confirmedAt: failedFiles ? lease : null,
-        trace: { ...trace, files: remaining },
+        trace: { ...trace, files: remaining, ...(namespaces.length ? { namespaces: [] } : {}) },
         resultJson: { status: remaining.length ? "PENDING" : "COMPLETED", filesRemaining: remaining.length,
           attempts: Number(result.attempts ?? 0) + 1, ...(remaining.length ? { reason: "FILE_CLEANUP_PENDING" } : { completedAt: new Date().toISOString() }) } } });
     });

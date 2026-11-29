@@ -358,7 +358,7 @@ export class WidgetDataService {
     }
     const upper = scenario.toUpperCase();
     if (upper === 'COMPETITION') {
-      return '备赛中';
+      return '竞赛推进中';
     } else if (upper === 'COURSE_DESIGN') {
       return '课设中';
     } else if (upper === 'RESEARCH') {

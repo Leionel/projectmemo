@@ -1,9 +1,13 @@
 import promptAction from '@ohos.promptAction';
 import util from '@ohos.util';
+import { common } from '@kit.AbilityKit';
 import { ApiError, Project } from '../models/Project';
 import { MemoryService } from '../services/MemoryService';
 import { PersonalMemoryCommandInput, PersonalMemoryService } from '../services/PersonalMemoryService';
 import { ProjectService } from '../services/ProjectService';
+import { VoiceInputService } from '../services/VoiceInputService';
+import { ScanInputService } from '../services/ScanInputService';
+import { VoiceInputState, mergeVoiceTranscript, voiceStateLabel } from '../common/VoiceInputContract';
 import { PMColors, PMFontSize, PMRadius, PMSpacing } from '../common/DesignTokens';
 import { PMButton, PMSheetHeader } from './PMReferencePrimitives';
 
@@ -30,8 +34,62 @@ export struct QuickCaptureSheet {
   private memoryService: MemoryService = new MemoryService();
   private personalService: PersonalMemoryService = new PersonalMemoryService();
   private projectService: ProjectService = new ProjectService();
+  private voiceService: VoiceInputService = new VoiceInputService();
+  private scanService: ScanInputService = new ScanInputService();
+  @StorageProp('missionAppActive') @Watch('onVoiceAppActivity') private voiceAppActive: boolean = true;
+  @State private voiceState: VoiceInputState = 'IDLE';
+  @State private voiceError: string = '';
+  @State private scanning: boolean = false;
 
   aboutToAppear(): void { this.loadProjects(); }
+  aboutToDisappear(): void { void this.voiceService.dispose(); }
+
+  private onVoiceAppActivity(): void {
+    if (!this.voiceAppActive) void this.voiceService.dispose();
+  }
+
+  private voiceButtonText(): string {
+    if (this.voiceState === 'LISTENING') return '停止聆听';
+    if (this.voiceState === 'REQUESTING_PERMISSION') return '请求权限…';
+    if (this.voiceState === 'STOPPING') return '整理中…';
+    return '语音速记';
+  }
+
+  private async toggleVoice(): Promise<void> {
+    if (this.voiceState === 'LISTENING' || this.voiceState === 'STOPPING') {
+      await this.voiceService.stop();
+      return;
+    }
+    if (this.voiceState !== 'IDLE') return;
+    this.voiceError = '';
+    await this.voiceService.start(getContext(this) as common.UIAbilityContext, {
+      onState: (state: VoiceInputState): void => { this.voiceState = state; },
+      onTranscript: (text: string, isFinal: boolean): void => {
+        if (!isFinal) return;
+        this.text = mergeVoiceTranscript(this.text, text);
+        this.resetRequest();
+      },
+      onError: (message: string): void => { this.voiceError = message; }
+    });
+  }
+
+  /** 系统扫码回填：DOI / arXiv / ISBN / 分享码 / 链接统一转成可编辑草稿。 */
+  private async scanIntoDraft(): Promise<void> {
+    if (this.busy || this.scanning || this.voiceState === 'LISTENING') return;
+    this.scanning = true;
+    this.voiceError = '';
+    try {
+      const result = await this.scanService.scan(getContext(this) as common.Context);
+      if (!result.ok) {
+        if (result.reason === 'SCAN_UNAVAILABLE') this.voiceError = '扫码暂不可用，可手动输入线索';
+        return;
+      }
+      this.text = mergeVoiceTranscript(this.text, result.intent.draftText);
+      this.resetRequest();
+    } finally {
+      this.scanning = false;
+    }
+  }
 
   private async loadProjects(): Promise<void> {
     try {
@@ -125,6 +183,33 @@ export struct QuickCaptureSheet {
         .backgroundColor(PMColors.SURFACE_SUBTLE).borderRadius(PMRadius.SM).border({ width: 1, color: PMColors.BORDER })
         .accessibilityText('记录内容')
         .onChange((value: string) => { this.text = value; this.resetRequest(); })
+      Row({ space: PMSpacing.SM }) {
+        Button(this.voiceButtonText(), { type: ButtonType.Normal })
+          .constraintSize({ minHeight: 36 })
+          .fontSize(PMFontSize.CAPTION)
+          .fontColor(this.voiceState === 'LISTENING' ? PMColors.BRAND : PMColors.INK_SECONDARY)
+          .backgroundColor(this.voiceState === 'LISTENING' ? PMColors.BRAND_LIGHT : PMColors.SURFACE_SUBTLE)
+          .borderRadius(PMRadius.SM)
+          .padding({ left: 12, right: 12 })
+          .enabled(!this.busy && this.voiceState !== 'REQUESTING_PERMISSION')
+          .accessibilityText(voiceStateLabel(this.voiceState))
+          .onClick(() => { void this.toggleVoice(); })
+        Button(this.scanning ? '扫码中…' : '扫码')
+          .constraintSize({ minHeight: 36 })
+          .fontSize(PMFontSize.CAPTION)
+          .fontColor(PMColors.INK_SECONDARY)
+          .backgroundColor(PMColors.SURFACE_SUBTLE)
+          .borderRadius(PMRadius.SM)
+          .padding({ left: 12, right: 12 })
+          .enabled(!this.busy && !this.scanning && this.voiceState !== 'LISTENING')
+          .accessibilityText('扫码录入文献 DOI、图书 ISBN 或分享链接')
+          .onClick(() => { void this.scanIntoDraft(); })
+        if (this.voiceError !== '') {
+          Text(this.voiceError).fontSize(PMFontSize.CAPTION).fontColor(PMColors.RISK).layoutWeight(1)
+        } else if (this.voiceState === 'LISTENING') {
+          Text('口述内容会实时填入草稿，请核对后保存').fontSize(PMFontSize.CAPTION).fontColor(PMColors.INK_TERTIARY).layoutWeight(1)
+        }
+      }.width('100%')
       if (this.errorText !== '') {
         Text(this.errorText).fontSize(PMFontSize.CAPTION).fontColor(PMColors.RISK).width('100%')
       }

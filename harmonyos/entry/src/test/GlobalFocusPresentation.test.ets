@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@ohos/hypium';
 import { FocusEntry, GlobalFocusReply } from '../main/ets/models/GlobalFocus';
-import { focusPrimary, focusEntryKind, focusDeadlineConflict } from '../main/ets/common/GlobalFocusPresentation';
+import { focusPrimary, focusEntryKind, focusDeadlineConflict, focusUnfinishedActionCount } from '../main/ets/common/GlobalFocusPresentation';
 
 function entry(id: string, status: string): FocusEntry {
   return { id: id, status: status, projectId: 'project', projectTitle: '测试项目', title: id,
@@ -44,6 +44,10 @@ export default function globalFocusPresentationTest() {
       expect(focusDeadlineConflict(reminder, Date.now())).assertFalse();
       reminder.projectDeadline = 'not-a-date';
       expect(focusDeadlineConflict(reminder, Date.now())).assertFalse();
+    });
+    it('unfinished_action_count_includes_blocked_and_excludes_cancelled', 0, () => {
+      expect(focusUnfinishedActionCount(['TODO', 'DOING', 'BLOCKED', 'DONE', 'CANCELLED'])).assertEqual(3);
+      expect(focusUnfinishedActionCount([])).assertEqual(0);
     });
   });
 }

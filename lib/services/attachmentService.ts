@@ -197,7 +197,7 @@ async function settleInterruptedAttachment<T extends { id: string; extractionSta
 
 export async function processAttachmentUpload(input: UploadAttachmentInput, dependencies: { extractPdf?: typeof extractPdfText;
   beforeWrite?: (tx: import("@/lib/generated/prisma/client").Prisma.TransactionClient) => Promise<void>;
-  allowCloud?: boolean; extractedText?: string | null } = {}) {
+  allowCloud?: boolean; originalOnly?: boolean; extractedText?: string | null } = {}) {
   const { projectId, fileName, mimeType, buffer } = input;
   if (!isFeatureEnabled("PROJECT_INBOX_ENABLED", true)) {
     throw new AppError("PROJECT_INBOX_DISABLED", "项目附件入口当前已关闭", 503);
@@ -234,11 +234,14 @@ export async function processAttachmentUpload(input: UploadAttachmentInput, depe
     const stored = await saveFileToStorage(projectId, fileName, buffer);
     try {
       const attachment = await tx.attachment.create({ data: { projectId, type: fileType, storageKey: stored.storageKey,
-        fileName, mimeType: safeMimeType, size: stored.size, sha256: stored.sha256, extractionStatus: "PENDING" } });
+        fileName, mimeType: safeMimeType, size: stored.size, sha256: stored.sha256,
+        extractionStatus: dependencies.originalOnly ? "NEEDS_OCR" : "PENDING",
+        extractionError: dependencies.originalOnly ? "原件已保存，可在资料中主动提取文字" : null } });
       return { stored, attachment };
     } catch (error) { await deleteAttachmentFile(stored.storageKey); throw error; }
   });
   if (!prepared.stored) return { attachment: prepared.attachment, isDuplicate: true, card: null };
+  if (dependencies.originalOnly) return { attachment: prepared.attachment, isDuplicate: false, card: null };
   const stored = prepared.stored;
 
   // 4. 提取文本内容

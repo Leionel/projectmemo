@@ -11,8 +11,8 @@ export class ApiClient {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
     };
-    // 公开账号接口不附带旧 Token；会话查询与退出仍需认证。
-    if (!path.startsWith('/api/auth/') || path === '/api/auth/me' || path === '/api/auth/logout') {
+    // 公开账号接口不附带旧 Token；会话查询、退出、注销与数据导出仍需认证。
+    if (!path.startsWith('/api/auth/') || path === '/api/auth/me' || path === '/api/auth/logout' || path === '/api/auth/delete-account' || path === '/api/auth/export-data' || path === '/api/auth/quota') {
       const token = SessionStore.getToken();
       if (token !== '' && token.length > 0) {
         headers['Authorization'] = `Bearer ${token}`;
@@ -86,8 +86,41 @@ export class ApiClient {
     }
   }
 
-  async post<T>(path: string, body: Object | undefined, readTimeoutMs: number = 30000): Promise<T> {
+  /** 原始文本 GET（个人数据导出等非 JSON 响应），成功时不做 JSON 解析。 */
+  async getText(path: string): Promise<string> {
     const httpRequest = http.createHttp();
+    const requestToken: string = SessionStore.getToken();
+    try {
+      const response: http.HttpResponse = await httpRequest.request(
+        `${this.baseUrl}${path}`,
+        {
+          method: http.RequestMethod.GET,
+          header: this.buildHeaders(path),
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 10000,
+          readTimeout: 60000,
+        }
+      );
+      if (requestToken !== SessionStore.getToken()) throw new ApiError('SESSION_CHANGED', '登录状态已变化，请重新进入原任务核对处理结果', 409);
+      if (isSuccessCode('GET', response.responseCode)) {
+        return response.result as string;
+      }
+      this.handleResponseError(path, response.responseCode, response.result as string);
+    } catch (e) {
+      if (e instanceof ApiError) {
+        throw e;
+      }
+      const errMsg = e instanceof Error ? e.message : (typeof e === 'string' ? e : '');
+      if (errMsg.toLowerCase().includes('timeout') || errMsg.includes('timed out')) {
+        throw new ApiError('REQUEST_TIMEOUT', '请求处理超时，请刷新查看是否已完成或重试', 408);
+      }
+      throw new ApiError('NETWORK_ERROR', '网络连接失败，请检查网络设置');
+    } finally {
+      httpRequest.destroy();
+    }
+  }
+
+  async post<T>(path: string, body: Object | undefined, readTimeoutMs: number = 30000): Promise<T> {    const httpRequest = http.createHttp();
     const requestToken: string = SessionStore.getToken();
     try {
       const options: http.HttpRequestOptions = {

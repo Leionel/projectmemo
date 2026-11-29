@@ -1,4 +1,5 @@
 import { db } from "@/lib/db";
+import type { Prisma } from "@/lib/generated/prisma/client";
 import { AppError } from "@/lib/api";
 import { isFeatureEnabled } from "@/lib/config/features";
 import { buildTemporalTimeline, evaluateTemporalCard } from "@/lib/memory/temporalLedger";
@@ -88,12 +89,12 @@ export async function getDecisionTimeline(projectId: string, asOf = new Date()):
   };
 }
 
-export async function getTemporalSearchStates(projectId: string, cardIds: string[], asOf = new Date()) {
+export async function getTemporalSearchStates(projectId: string, cardIds: string[], asOf = new Date(), client: Prisma.TransactionClient = db) {
   if (!isFeatureEnabled("TEMPORAL_MEMORY_ENABLED", true) || cardIds.length === 0) return new Map();
   const select = { id: true, title: true, summary: true, createdAt: true } as const;
   const [cards, relations] = await Promise.all([
-    db.knowledgeCard.findMany({ where: { projectId, id: { in: cardIds } }, select }),
-    db.cardRelation.findMany({ where: { currentCard: { projectId }, relatedCard: { projectId },
+    client.knowledgeCard.findMany({ where: { projectId, id: { in: cardIds } }, select }),
+    client.cardRelation.findMany({ where: { currentCard: { projectId }, relatedCard: { projectId },
       OR: [{ currentCardId: { in: cardIds } }, { relatedCardId: { in: cardIds } }] },
       include: { currentCard: { select }, relatedCard: { select } } }),
   ]);

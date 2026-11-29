@@ -75,10 +75,11 @@ export class ActionService {
     return response.action;
   }
 
-  async updateContent(projectId: string, actionId: string, title: string, description: string): Promise<ActionItem> {
+  async updateContent(projectId: string, actionId: string, title: string, description: string, dueAt?: string | null): Promise<ActionItem> {
     const body = new ActionEditInput();
     body.title = title;
     body.description = description === '' ? null : description;
+    if (dueAt !== undefined) body.dueAt = dueAt;
     const response: ActionUpdateResponse = await this.client.patch<ActionUpdateResponse>(
       `/api/projects/${projectId}/actions/${actionId}`,
       body

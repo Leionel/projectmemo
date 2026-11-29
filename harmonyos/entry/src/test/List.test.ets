@@ -20,6 +20,12 @@ import workStateBadgeTest from './WorkStateBadge.test';
 import missionRecoveryRegressionTest from './MissionRecoveryRegression.test';
 import missionWorkbenchTest from './MissionWorkbench.test';
 import nativeMaterialContractTest from './NativeMaterialContract.test';
+import privacyConsentContractTest from './PrivacyConsentContract.test';
+import onDeviceOcrContractTest from './OnDeviceOcrContract.test';
+import voiceInputContractTest from './VoiceInputContract.test';
+import systemShareContractTest from './SystemShareContract.test';
+import actionLifecycleContractTest from './ActionLifecycleContract.test';
+import scanIntentContractTest from './ScanIntentContract.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -44,6 +50,12 @@ export default function testsuite() {
   missionRecoveryRegressionTest();
   missionWorkbenchTest();
   nativeMaterialContractTest();
+  privacyConsentContractTest();
+  onDeviceOcrContractTest();
+  voiceInputContractTest();
+  systemShareContractTest();
+  actionLifecycleContractTest();
+  scanIntentContractTest();
 }
 
 

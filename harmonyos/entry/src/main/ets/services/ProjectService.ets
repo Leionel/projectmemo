@@ -106,6 +106,26 @@ export class ProjectService {
     return result.deletion.message;
   }
 
+  async previewShareSnapshot(projectId: string): Promise<ShareSnapshotPreview> {
+    return this.client.get<ShareSnapshotPreview>('/api/projects/' + projectId + '/share-snapshots?preview=1');
+  }
+
+  async listShareSnapshots(projectId: string): Promise<ShareSnapshotResult[]> {
+    const reply = await this.client.get<ShareSnapshotList>('/api/projects/' + projectId + '/share-snapshots');
+    return reply.snapshots;
+  }
+
+  async createShareSnapshot(projectId: string, preview: ShareSnapshotPreview): Promise<ShareSnapshotResult> {
+    const body = new ShareSnapshotApproval();
+    body.previewHash = preview.previewHash;
+    body.requestId = preview.requestId;
+    return this.client.post<ShareSnapshotResult>('/api/projects/' + projectId + '/share-snapshots', body);
+  }
+
+  async revokeShareSnapshot(projectId: string, snapshotId: string): Promise<void> {
+    await this.client.delete<Object>('/api/projects/' + projectId + '/share-snapshots/' + snapshotId);
+  }
+
   async evaluateProject(id: string, scenario?: string, clearSimulation: boolean = false): Promise<EvaluateResponse> {
     const body: EvaluateProjectInput = new EvaluateProjectInput();
     if (scenario !== undefined && scenario !== '') {
@@ -120,4 +140,56 @@ export class ProjectService {
 
 class ProjectDeletionResponse {
   deletion: ProjectDeletionInfo = new ProjectDeletionInfo();
+}
+
+/** 7 天有效的 Web 只读进展快照创建结果。 */
+export class ShareSnapshotResult {
+  id: string = '';
+  token: string = '';
+  sharePath: string = '';
+  expiresAt: string = '';
+  createdAt: string = '';
+}
+
+class ShareSnapshotApproval {
+  previewHash: string = '';
+  requestId: string = '';
+}
+
+class ShareSnapshotList {
+  snapshots: ShareSnapshotResult[] = [];
+}
+
+export class SharePreviewCard {
+  title: string = '';
+  summary: string = '';
+}
+
+export class SharePreviewAction {
+  title: string = '';
+  status: string = '';
+  dueAt: string | null = null;
+}
+
+class SharePreviewProject {
+  title: string = '';
+  goal: string = '';
+}
+
+class SharePreviewActions {
+  open: number = 0;
+  done: number = 0;
+  items: SharePreviewAction[] = [];
+}
+
+class SharePreviewContent {
+  project: SharePreviewProject = new SharePreviewProject();
+  currentCards: SharePreviewCard[] = [];
+  actions: SharePreviewActions = new SharePreviewActions();
+}
+
+export class ShareSnapshotPreview {
+  content: SharePreviewContent = new SharePreviewContent();
+  previewHash: string = '';
+  requestId: string = '';
 }

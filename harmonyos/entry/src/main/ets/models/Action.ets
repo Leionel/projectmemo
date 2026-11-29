@@ -107,4 +107,5 @@ export class ActionDueAtInput {
 export class ActionEditInput {
   title: string = '';
   description: string | null = null;
+  dueAt?: string | null;
 }

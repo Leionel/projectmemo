@@ -193,6 +193,7 @@ export class TextFormatters {
     const map: Record<string, string> = {
       'TODO': '待开始',
       'DOING': '进行中',
+      'BLOCKED': '受阻',
       'DONE': '已完成',
       'CANCELLED': '已取消',
       'OPEN': '待处理',

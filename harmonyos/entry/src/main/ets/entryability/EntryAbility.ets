@@ -4,6 +4,7 @@ import { font, window } from '@kit.ArkUI';
 import { PMWindowMetrics } from '../common/WindowMetrics';
 import { DeviceIdentity } from '../common/DeviceIdentity';
 import { nativeFileDisplayName, nativeShareFileUri } from '../common/NativeMaterialContract';
+import { PrivacyConsentStore, PRIVACY_ACCEPTED_KEY, PRIVACY_READY_KEY } from '../common/PrivacyConsentStore';
 
 const DOMAIN = 0x0000;
 
@@ -23,14 +24,21 @@ export default class EntryAbility extends UIAbility {
   private clearShareIntent(): void {
     AppStorage.setOrCreate<string>('pendingShareUri', '');
     AppStorage.setOrCreate<string>('pendingShareName', '');
+    AppStorage.setOrCreate<string>('pendingShareMime', '');
   }
 
-  private captureShareRoute(want: Want): void {
+  private captureShareRoute(want: Want, preserveExisting: boolean = false): void {
     const uri = nativeShareFileUri(want.uri ?? '', want.parameters);
-    if (uri === '') { this.clearShareIntent(); return; }
+    if (uri === '') {
+      // 后台通知等 Want 没有分享内容时不得清掉用户尚未消费的分享意图。
+      if (preserveExisting) return;
+      this.clearShareIntent();
+      return;
+    }
     // A share enters the same Mission-scoped preview as a file picker; ownership and scope are checked server-side.
     AppStorage.setOrCreate<string>('pendingShareUri', uri);
     AppStorage.setOrCreate<string>('pendingShareName', nativeFileDisplayName(uri, '分享的材料'));
+    AppStorage.setOrCreate<string>('pendingShareMime', want.type ?? '');
     const seq = (AppStorage.get<number>('pm.shareSeq') ?? 0) + 1;
     AppStorage.setOrCreate<number>('pm.shareSeq', seq);
   }
@@ -91,7 +99,17 @@ export default class EntryAbility extends UIAbility {
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     this.captureShareRoute(want);
     this.captureNotificationRoute(want);
-    DeviceIdentity.init(this.context);
+    // 冷启动隐私门禁：未同意当前政策前不初始化设备游标，也不做任何网络探测。
+    AppStorage.setOrCreate<boolean>(PRIVACY_ACCEPTED_KEY, false);
+    AppStorage.setOrCreate<boolean>(PRIVACY_READY_KEY, false);
+    void PrivacyConsentStore.hasAccepted(this.context).then((accepted: boolean) => {
+      AppStorage.setOrCreate<boolean>(PRIVACY_ACCEPTED_KEY, accepted);
+      if (accepted) DeviceIdentity.init(this.context);
+      AppStorage.setOrCreate<boolean>(PRIVACY_READY_KEY, true);
+    }).catch((err: Object) => {
+      hilog.error(DOMAIN, 'testTag', 'Failed to read privacy consent. Cause: %{public}s', JSON.stringify(err));
+      AppStorage.setOrCreate<boolean>(PRIVACY_READY_KEY, true);
+    });
     // 品牌名用思源宋体子集（Noto Serif SC，SIL OFL 1.1）；系统无 CJK 衬线时保证衬线生效
     try {
       font.registerFont({ familyName: 'PMSerifBrand', familySrc: $rawfile('fonts/pm-serif-brand.ttf') });
@@ -107,6 +125,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onNewWant(want: Want): void {
+    this.captureShareRoute(want, true);
     this.captureNotificationRoute(want);
   }
 

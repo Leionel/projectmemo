@@ -1,4 +1,4 @@
-import { afterEach, describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { processAttachmentUpload } from "@/lib/services/attachmentService";
 import { db } from "@/lib/db";
 import fs from "node:fs";
@@ -63,6 +63,27 @@ describe("S05: Project Inbox Attachment Upload and Memory Ingestion", () => {
       expect(fs.readdirSync(attachmentDir)).toHaveLength(1);
     } finally {
       await db.project.delete({ where: { id: testProject.id } });
+    }
+  });
+
+  it("saves the confirmed original without even invoking a local parser", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "projectmemo-original-only-"));
+    temporaryDirs.push(dir);
+    process.env.ATTACHMENT_DIR = dir;
+    const project = await db.project.create({
+      data: { title: "原件验证", description: "隔离库", goal: "验证原件保存", scenario: "RESEARCH" },
+    });
+    const extractPdf = vi.fn();
+    try {
+      const result = await processAttachmentUpload({
+        projectId: project.id, fileName: "资料", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4 原件"),
+      }, { originalOnly: true, extractPdf });
+      expect(extractPdf).not.toHaveBeenCalled();
+      expect(result.attachment).toMatchObject({ type: "PDF", extractionStatus: "NEEDS_OCR", extractedText: null });
+      expect(result.card).toBeNull();
+      expect(fs.readdirSync(dir)).toHaveLength(1);
+    } finally {
+      await db.project.delete({ where: { id: project.id } });
     }
   });
 

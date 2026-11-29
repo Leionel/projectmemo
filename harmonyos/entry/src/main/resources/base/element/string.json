@@ -30,11 +30,15 @@
     },
     {
       "name": "widget_display_name",
-      "value": "忆程备赛看板"
+      "value": "忆程今日焦点"
     },
     {
       "name": "widget_desc",
-      "value": "在桌面常驻展示备赛倒计时与今日第一要务"
+      "value": "在桌面常驻展示项目截止倒计时与今日第一要务"
+    },
+    {
+      "name": "microphone_reason",
+      "value": "用于端侧语音速记，将口述进展转为文字草稿"
     }
   ]
 }

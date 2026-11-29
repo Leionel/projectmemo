@@ -5,9 +5,7 @@
     "description": "$string:module_desc",
     "mainElement": "EntryAbility",
     "deviceTypes": [
-      "phone",
-      "tablet",
-      "2in1"
+      "phone"
     ],
     "deliveryWithInstall": true,
     "installationFree": false,
@@ -40,7 +38,9 @@
               { "type": "text/markdown" },
               { "type": "text/csv" },
               { "type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
-              { "type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }
+              { "type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+              { "type": "application/pdf" },
+              { "type": "image/*" }
             ]
           }
         ]
@@ -70,6 +70,16 @@
       {
         "name": "ohos.permission.WRITE_CALENDAR",
         "reason": "$string:calendar_write_reason",
+        "usedScene": {
+          "abilities": [
+            "EntryAbility"
+          ],
+          "when": "inuse"
+        }
+      },
+      {
+        "name": "ohos.permission.MICROPHONE",
+        "reason": "$string:microphone_reason",
         "usedScene": {
           "abilities": [
             "EntryAbility"

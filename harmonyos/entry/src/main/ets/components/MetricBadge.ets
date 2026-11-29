@@ -130,6 +130,8 @@ export struct StatusBadge {
       case 'OPEN':
       case 'DOING':
         return PMColors.BRAND_LIGHT;
+      case 'BLOCKED':
+        return PMColors.WARNING_LIGHT;
       case 'ACCEPTED':
       case 'DONE':
       case 'RESOLVED':
@@ -149,6 +151,8 @@ export struct StatusBadge {
       case 'OPEN':
       case 'DOING':
         return PMColors.BRAND;
+      case 'BLOCKED':
+        return PMColors.WARNING;
       case 'ACCEPTED':
       case 'DONE':
       case 'RESOLVED':
@@ -199,7 +203,7 @@ export struct CategoryBadge {
       case 'RESEARCH':
         return '科研训练';
       case 'ACADEMIC':
-        return '学术备赛';
+        return '竞赛项目';
       default:
         return this.category !== '' ? this.category : '项目';
     }

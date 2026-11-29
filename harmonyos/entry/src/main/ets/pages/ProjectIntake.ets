@@ -9,6 +9,9 @@ import { PMButton, PMStatusPill } from '../components/PMReferencePrimitives';
 import { PMColors, PMFontSize, PMRadius, PMSpacing } from '../common/DesignTokens';
 import { ApiError } from '../models/Project';
 import { IntakeService } from '../services/IntakeService';
+import { OnDeviceOcrService } from '../services/OnDeviceOcrService';
+import { buildOcrMetricsSummary, formatOcrCaptureDraft, shouldOfferTextOnlyUpload } from '../common/OnDeviceOcrContract';
+import { SCENARIO_TEMPLATES, ScenarioTemplate } from '../common/ScenarioTemplates';
 import { SessionStore } from '../services/SessionStore';
 import {
   intakeAppliedObjective, intakeCanConfirm, intakeCoverageItemLabel, intakeFailureLabel, intakeFileName, intakeMaterialStatusLabel, intakeCoverageSummary, intakeEditableFields, intakeOriginalPageMatches, intakeOriginalViewKey, intakeSyncSummary, intakeUnderstandingLabel,
@@ -30,6 +33,10 @@ struct ProjectIntake {
   @State private material: string = '';
   @State private correction: string = '';
   @State private accepted: IntakeAcceptedFields = new IntakeAcceptedFields();
+  // 大众化模板：选一个起点后只预填 scenario 与输入占位提示，不伪造用户内容。
+  @State private selectedTemplateId: string = '';
+  @State private templateTitleHint: string = '';
+  @State private templateGoalHint: string = '';
   @State private busy: boolean = false;
   @State @Watch('showError') private error: string = '';
   @State @Watch('showNotice') private notice: string = '';
@@ -44,6 +51,7 @@ struct ProjectIntake {
   @State private materialTextHasMore: boolean = false;
   @State private materialTextLoading: boolean = false;
   private service: IntakeService = new IntakeService();
+  private ocrService: OnDeviceOcrService = new OnDeviceOcrService();
   private confirmRequestId: string = '';
   private requestKeys: Map<string, string> = new Map<string, string>();
   private confirmPayload: string = '';
@@ -192,17 +200,24 @@ struct ProjectIntake {
     }
   }
 
+  @State private attachmentPickerOpen: boolean = false;
+
   private async chooseAttachment(): Promise<void> {
-    if (this.busy) return;
-    let index = -1;
+    if (this.busy || this.attachmentPickerOpen) return;
+    this.attachmentPickerOpen = true;
     try {
-      index = (await promptAction.showActionMenu({ title: '添加附件', buttons: [
-        { text: '拍照', color: '#0A7EA4' }, { text: '从相册选图片', color: '#0A7EA4' }, { text: '选择 PDF', color: '#0A7EA4' }
-      ] })).index;
-    } catch (_e) { return; }
-    if (index === 0) await this.takePhoto();
-    else if (index === 1) await this.pickImage();
-    else if (index === 2) await this.pickPdf();
+      let index: number;
+      try {
+        index = (await promptAction.showActionMenu({ title: '添加附件', buttons: [
+          { text: '拍照', color: '#0A7EA4' }, { text: '从相册选图片', color: '#0A7EA4' }, { text: '选择 PDF', color: '#0A7EA4' }
+        ] })).index;
+      } catch (_cancelled) { return; }
+      if (index === 0) await this.takePhoto();
+      else if (index === 1) await this.pickImage();
+      else if (index === 2) await this.pickPdf();
+    } finally {
+      this.attachmentPickerOpen = false;
+    }
   }
 
   /** 图片要发给云模型识别，服务端要求这份草稿已有同意；取消就不上传。 */
@@ -223,14 +238,19 @@ struct ProjectIntake {
 
   // 系统相机写入应用缓存，不申请相机权限；上传结束即删除缓存副本。
   private async takePhoto(): Promise<void> {
-    if (!(await this.confirmImageProcessing())) return;
     const context = getContext(this) as common.UIAbilityContext;
     const localPath = `${context.cacheDir}/intake-photo-${Date.now()}.jpg`;
     try {
       fileIo.closeSync(fileIo.openSync(localPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC));
       const profile: cameraPicker.PickerProfile = { cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK, saveUri: fileUri.getUriFromPath(localPath) };
       const result = await cameraPicker.pick(context, [cameraPicker.PickerMediaType.PHOTO], profile);
-      if (result.resultCode === 0 && fileIo.statSync(localPath).size > 0) await this.uploadFile(localPath, `photo-${Date.now()}.jpg`, 'image/jpeg');
+      if (result.resultCode === 0 && fileIo.statSync(localPath).size > 0) {
+        const name = `photo-${Date.now()}.jpg`;
+        // 端侧 OCR 能抽出足够的文字时直接填入材料，省去把整张图送云模型。
+        if (await this.tryOnDeviceOcr(localPath, name)) return;
+        if (!(await this.confirmImageProcessing())) return;
+        await this.uploadFile(localPath, name, 'image/jpeg');
+      }
     } catch (_e) {
       this.error = '相机不可用，可以改从相册选图片';
     } finally {
@@ -239,7 +259,6 @@ struct ProjectIntake {
   }
 
   private async pickImage(): Promise<void> {
-    if (!(await this.confirmImageProcessing())) return;
     let uri = '';
     try {
       const options = new photoAccessHelper.PhotoSelectOptions();
@@ -249,7 +268,20 @@ struct ProjectIntake {
       if (result.photoUris.length === 0) return;
       uri = result.photoUris[0];
     } catch (_e) { return; }
-    await this.uploadPicked(uri, intakeFileName(uri, `image-${Date.now()}.jpg`), 'image/jpeg');
+    const name = intakeFileName(uri, `image-${Date.now()}.jpg`);
+    if (await this.tryOnDeviceOcr(uri, name)) return;
+    if (!(await this.confirmImageProcessing())) return;
+    await this.uploadPicked(uri, name, 'image/jpeg');
+  }
+
+  /** 端侧 OCR 预筛：识别出足够文字时直接追加到建项材料正文，失败则保持原图片上传。 */
+  private async tryOnDeviceOcr(source: string, fileName: string): Promise<boolean> {
+    const ocr = await this.ocrService.recognize(source);
+    if (!ocr.ok || !shouldOfferTextOnlyUpload(ocr.text)) return false;
+    const draft = formatOcrCaptureDraft(fileName, ocr.text);
+    this.material = this.material.trim() === '' ? draft : `${this.material.trim()}\n\n${draft}`;
+    this.notice = `${buildOcrMetricsSummary(ocr.charCount, ocr.elapsedMs, ocr.originalBytes)}；已填入材料，原图未上传。`;
+    return true;
   }
 
   private async pickPdf(): Promise<void> {
@@ -521,13 +553,42 @@ struct ProjectIntake {
   @Builder private ConfirmFields() {
     Column({ space: 10 }) {
       Text('写进项目的字段（可以直接改）').fontSize(PMFontSize.CAPTION).fontColor(PMColors.INK_TERTIARY)
-      TextInput({ text: this.accepted.title, placeholder: '项目名称' })
+      TextInput({ text: this.accepted.title, placeholder: this.templateTitleHint === '' ? '项目名称' : this.templateTitleHint })
         .onChange((value: string) => { this.acceptedDirty = true; this.accepted.title = value; }).height(44)
       TextArea({ text: this.accepted.description, placeholder: '项目描述' })
         .onChange((value: string) => { this.acceptedDirty = true; this.accepted.description = value; }).height(76)
-      TextArea({ text: this.accepted.goal, placeholder: '项目目标' })
+      TextArea({ text: this.accepted.goal, placeholder: this.templateGoalHint === '' ? '项目目标' : this.templateGoalHint })
         .onChange((value: string) => { this.acceptedDirty = true; this.accepted.goal = value; }).height(76)
     }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  /** 模板只影响建项引导（scenario 与占位提示），不改写用户已填写的内容。 */
+  private applyScenarioTemplate(template: ScenarioTemplate): void {
+    this.selectedTemplateId = template.id;
+    this.templateTitleHint = template.titleHint;
+    this.templateGoalHint = template.goalHint;
+    this.accepted.scenario = template.scenario;
+    this.acceptedDirty = true;
+  }
+
+  @Builder private ScenarioTemplateChips() {
+    Scroll() {
+      Row({ space: 8 }) {
+        ForEach(SCENARIO_TEMPLATES, (template: ScenarioTemplate) => {
+          Text(template.label)
+            .fontSize(PMFontSize.SECONDARY)
+            .fontColor(this.selectedTemplateId === template.id ? PMColors.BRAND : PMColors.INK_SECONDARY)
+            .backgroundColor(this.selectedTemplateId === template.id ? PMColors.BRAND_LIGHT : PMColors.SURFACE_SUBTLE)
+            .borderRadius(PMRadius.FULL)
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .accessibilitySelected(this.selectedTemplateId === template.id)
+            .onClick(() => { this.applyScenarioTemplate(template); })
+        }, (template: ScenarioTemplate) => template.id)
+      }.padding({ right: 12 })
+    }
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+    .width('100%')
   }
 
   build() {
@@ -537,6 +598,10 @@ struct ProjectIntake {
       Scroll() {
         Column({ space: 14 }) {
           if (this.busy) Text('处理中…').fontSize(PMFontSize.CAPTION).fontColor(PMColors.INK_TERTIARY)
+
+          if (this.projectId === '' && this.preview.draftId === '') {
+            this.ScenarioTemplateChips()
+          }
 
           if (this.projectId === '') {
             Column({ space: 8 }) {

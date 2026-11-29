@@ -91,7 +91,7 @@ export const actionUpdateSchema = z
     title: z.string().trim().min(2).max(160).optional(),
     description: z.string().trim().max(500).optional().nullable(),
     priority: z.number().int().min(1).max(5).optional(),
-    status: z.enum(["TODO", "DOING", "DONE", "CANCELLED"]).optional(),
+    status: z.enum(["TODO", "DOING", "BLOCKED", "DONE", "CANCELLED"]).optional(),
     dueAt: z.string().datetime().optional().nullable(),
     resultText: z.string().trim().min(5).max(2000).optional(),
   })

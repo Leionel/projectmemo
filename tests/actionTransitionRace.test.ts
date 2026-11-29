@@ -50,3 +50,18 @@ it.each(["DOING", "CANCELLED"] as const)("过期的 %s 请求不能覆盖另一�
     status: "DONE", resultCardId: prepared.cardId, resultText: prepared.cleanResult,
   });
 });
+
+it("commits block and resume through the same API used by the native action board", async () => {
+  const project = await db.project.create({ data: { title: "行动生命周期", goal: "验证阻塞和恢复", description: "隔离库", scenario: "RESEARCH" } });
+  const { createTestAuth } = await import("./testAuthHelper");
+  const auth = await createTestAuth(project.id);
+  const action = await db.actionItem.create({ data: { projectId: project.id, title: "真实行动" } });
+  const context = { params: Promise.resolve({ id: project.id, actionId: action.id }) };
+  for (const status of ["BLOCKED", "DOING", "BLOCKED", "TODO", "CANCELLED"]) {
+    const response = await patch(new Request("http://localhost/api/actions", {
+      method: "PATCH", headers: { ...auth.headers, "Content-Type": "application/json" }, body: JSON.stringify({ status }),
+    }), context);
+    expect(response.status).toBe(200);
+    expect((await response.json()).action.status).toBe(status);
+  }
+});

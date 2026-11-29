@@ -2,30 +2,9 @@ import { TextFormatters } from './TextFormatters';
 import { ArtifactAuditResponse, ArtifactClaimAuditItem } from '../models/Artifact';
 
 export class ExportFormatter {
-  /**
-   * 将成果正文与「生成时回执 + 当前重新检查」审计结果打包为导出 Markdown。
-   * 与证据透视镜抽屉同口径：逐项状态来自后端时态账本的结构化字段，
-   * 不按标题关键词判断，也不把全项目知识卡当作证据附录。
-   */
-  static formatWithProvenance(
-    projectTitle: string,
-    artifactType: string,
-    content: string,
-    audit: ArtifactAuditResponse
-  ): string {
-    const artifactName = TextFormatters.artifactTypeToChinese(artifactType);
-    const dateStr = TextFormatters.shanghaiDate(new Date().toISOString());
-
-    let doc = `# ${projectTitle} · ${artifactName}\n\n`;
-    doc += `> **文档类型**：复赛答辩阶段性成果交付物  \n`;
-    doc += `> **导出日期**：${dateStr}  \n`;
-    doc += `> **证据口径**：生成时回执 + 当前重新检查（时态账本结构化状态）  \n\n`;
-    doc += `---\n\n`;
-    doc += `## 一、 成果正文\n\n`;
-    doc += `${content.trim()}\n\n`;
-    doc += `---\n\n`;
-    doc += `## 二、 附录：证据审计（Provenance Audit）\n\n`;
-
+  /** 证据附录沿用生成时回执和当前时态证据状态。 */
+  static formatProvenanceAppendix(audit: ArtifactAuditResponse): string {
+    let doc = '## 附录：证据审计\n\n';
     if (audit.untraceable) {
       doc += `> ${audit.message}\n`;
       return doc;

@@ -1036,6 +1036,7 @@ model User {
   /// Huawei Account Kit 主体预留：企业主体开通后回填华为 UnionID，当前登录不依赖它。
   huaweiUnionId String? @unique
   pushTokens DevicePushToken[]
+  feedbackReports FeedbackReport[]
 
   @@index([username])
 }
@@ -1053,6 +1054,21 @@ model DevicePushToken {
 
   @@index([userId, platform])
 }
+
+/// 应用内意见反馈：只保存用户主动提交的正文与可选联系方式，供审核整改与产品迭代。
+model FeedbackReport {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category  String   @default("SUGGESTION") // BUG | SUGGESTION | COMPLIANCE | OTHER
+  content   String
+  contact   String?
+  client    String   @default("harmony")
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+}
+
 
 // User-owned work guidance, not project facts or tool authorization.
 model AgentDirectiveEvent {

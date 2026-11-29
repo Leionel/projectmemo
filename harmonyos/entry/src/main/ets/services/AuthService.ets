@@ -9,6 +9,13 @@ class DeleteAccountInput {
   confirmText: string = '确认注销';
 }
 
+/** 意见反馈请求体；contact 为空时服务端按未填写处理。 */
+class FeedbackInput {
+  category: string = '';
+  content: string = '';
+  contact: string = '';
+}
+
 export class AuthService {
   private client: ApiClient = new ApiClient();
 
@@ -37,6 +44,20 @@ export class AuthService {
     const input: DeleteAccountInput = new DeleteAccountInput();
     input.password = password;
     await this.client.post<Object>('/api/auth/delete-account', input);
+  }
+
+  /** 个人数据副本导出：返回服务端生成的 JSON 文本，由界面负责分享或复制。 */
+  async exportAccountData(): Promise<string> {
+    return this.client.getText('/api/auth/export-data');
+  }
+
+  /** 应用内意见反馈：服务端按北京时间每日限额。 */
+  async submitFeedback(category: string, content: string, contact: string): Promise<void> {
+    const input: FeedbackInput = new FeedbackInput();
+    input.category = category;
+    input.content = content;
+    input.contact = contact;
+    await this.client.post<Object>('/api/feedback', input);
   }
 
   /**

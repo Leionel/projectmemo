@@ -3,6 +3,7 @@ import { alertError } from '../common/ErrorAlert';
 import { PMPageIntro, PMListRow, PMCloseButton } from '../components/PMReferencePrimitives';
 import router from '@ohos.router';
 import promptAction from '@ohos.promptAction';
+import pasteboard from '@ohos.pasteboard';
 import { missionHandoffRoute } from '../common/MissionWidgetContract';
 import preferences from '@ohos.data.preferences';
 import { Project, ApiError, ProjectCreateInput, CompetitionReadiness, ReadinessItem } from '../models/Project';
@@ -66,6 +67,9 @@ class ProjectAggregate {
 }
 
 PersistentStorage.persistProp<boolean>('pm.reduceMotion', false);
+
+const FEEDBACK_CATEGORY_LABELS: string[] = ['问题', '建议', '合规', '其他'];
+const FEEDBACK_CATEGORY_VALUES: string[] = ['BUG', 'SUGGESTION', 'COMPLIANCE', 'OTHER'];
 
 @Entry
 @Component
@@ -171,6 +175,13 @@ struct Index {
   @State deleteAccountConfirmText: string = '';
   @State deleteAccountBusy: boolean = false;
   @State deleteAccountError: string = '';
+  // 数据导出与意见反馈
+  @State exportBusy: boolean = false;
+  @State feedbackCategoryIndex: number = 1;
+  @State feedbackContent: string = '';
+  @State feedbackContact: string = '';
+  @State feedbackBusy: boolean = false;
+  @State feedbackError: string = '';
   private authRestoreStarted: boolean = false;
   private indexVisible: boolean = true;
 
@@ -2175,6 +2186,31 @@ struct Index {
       this.InfoSheetRow('会话状态', '有效', PMColors.SUCCESS)
       this.InfoSheetRow('服务端地址', Constants.BASE_URL, PMColors.INK_PRIMARY)
 
+      Row({ space: PMSpacing.SM }) {
+        Button(this.exportBusy ? '正在导出…' : '导出我的数据', { type: ButtonType.Normal })
+          .fontSize(PMFontSize.SECONDARY)
+          .fontColor(PMColors.INK_PRIMARY)
+          .backgroundColor(PMColors.SURFACE_SUBTLE)
+          .border({ width: 1, color: PMColors.BORDER })
+          .borderRadius(PMRadius.SM)
+          .height(40)
+          .layoutWeight(1)
+          .enabled(!this.exportBusy)
+          .accessibilityText('导出我的数据为 JSON 并复制到剪贴板')
+          .onClick(() => { void this.exportMyData(); })
+        Button('意见反馈', { type: ButtonType.Normal })
+          .fontSize(PMFontSize.SECONDARY)
+          .fontColor(PMColors.INK_PRIMARY)
+          .backgroundColor(PMColors.SURFACE_SUBTLE)
+          .border({ width: 1, color: PMColors.BORDER })
+          .borderRadius(PMRadius.SM)
+          .height(40)
+          .layoutWeight(1)
+          .accessibilityText('提交意见反馈')
+          .onClick(() => { this.openFeedback(); })
+      }
+      .width('100%')
+
       Divider().color(PMColors.BORDER_SUBTLE)
 
       Button('退出登录', { type: ButtonType.Normal })
@@ -2226,8 +2262,125 @@ struct Index {
     .padding({ left: PMSpacing.LG, right: PMSpacing.LG, top: PMSpacing.MD, bottom: PMSpacing.LG })
   }
 
-  private openDeleteAccount(): void {
-    this.deleteAccountPassword = '';
+  private async exportMyData(): Promise<void> {
+    if (this.exportBusy) return;
+    this.exportBusy = true;
+    try {
+      const json = await this.authService.exportAccountData();
+      const data = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, json);
+      await pasteboard.getSystemPasteboard().setData(data);
+      promptAction.showToast({ message: '数据副本已复制到剪贴板' });
+    } catch (e) {
+      promptAction.showToast({ message: e instanceof ApiError ? e.message : '导出未完成，请稍后重试' });
+    } finally {
+      this.exportBusy = false;
+    }
+  }
+
+  private openFeedback(): void {
+    this.feedbackCategoryIndex = 1;
+    this.feedbackContent = '';
+    this.feedbackContact = '';
+    this.feedbackError = '';
+    this.feedbackBusy = false;
+    this.settingsSheetMode = 'feedback';
+  }
+
+  private async submitFeedback(): Promise<void> {
+    if (this.feedbackBusy) return;
+    const content = this.feedbackContent.trim();
+    if (content.length < 5) {
+      this.feedbackError = '请填写至少 5 个字';
+      return;
+    }
+    this.feedbackBusy = true;
+    this.feedbackError = '';
+    try {
+      await this.authService.submitFeedback(FEEDBACK_CATEGORY_VALUES[this.feedbackCategoryIndex], content, this.feedbackContact.trim());
+      this.feedbackContent = '';
+      this.feedbackContact = '';
+      this.showSettingsSheet = false;
+      promptAction.showToast({ message: '反馈已提交，感谢你的建议' });
+    } catch (e) {
+      this.feedbackError = e instanceof ApiError ? e.message : '反馈提交失败，请稍后重试';
+    } finally {
+      this.feedbackBusy = false;
+    }
+  }
+
+  @Builder
+  private FeedbackChip(label: string, index: number) {
+    Text(label)
+      .fontSize(PMFontSize.SECONDARY)
+      .fontColor(this.feedbackCategoryIndex === index ? PMColors.BRAND : PMColors.INK_SECONDARY)
+      .backgroundColor(this.feedbackCategoryIndex === index ? PMColors.BRAND_LIGHT : PMColors.SURFACE_SUBTLE)
+      .borderRadius(PMRadius.SM)
+      .padding({ left: 10, right: 10, top: 8, bottom: 8 })
+      .accessibilitySelected(this.feedbackCategoryIndex === index)
+      .onClick(() => { this.feedbackCategoryIndex = index; })
+  }
+
+  @Builder
+  private FeedbackSheet() {
+    Column({ space: PMSpacing.MD }) {
+      Row() {
+        Text('意见反馈')
+          .fontSize(PMFontSize.SECTION_TITLE)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(PMColors.INK_PRIMARY)
+          .layoutWeight(1)
+        PMCloseButton({
+          accessibilityLabel: '关闭意见反馈',
+          onAction: (): void => { this.showSettingsSheet = false; }
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: PMSpacing.SM }) {
+        this.FeedbackChip(FEEDBACK_CATEGORY_LABELS[0], 0)
+        this.FeedbackChip(FEEDBACK_CATEGORY_LABELS[1], 1)
+        this.FeedbackChip(FEEDBACK_CATEGORY_LABELS[2], 2)
+        this.FeedbackChip(FEEDBACK_CATEGORY_LABELS[3], 3)
+      }
+      .width('100%')
+
+      TextArea({ text: this.feedbackContent, placeholder: '遇到的问题或建议（5–2000 字）' })
+        .fontSize(PMFontSize.BODY)
+        .height(120)
+        .backgroundColor(PMColors.SURFACE_SUBTLE)
+        .borderRadius(PMRadius.SM)
+        .border({ width: 1, color: PMColors.BORDER })
+        .onChange((value: string) => { this.feedbackContent = value; })
+
+      TextInput({ text: this.feedbackContact, placeholder: '邮箱（选填，便于回复）' })
+        .fontSize(PMFontSize.BODY)
+        .height(44)
+        .backgroundColor(PMColors.SURFACE_SUBTLE)
+        .borderRadius(PMRadius.SM)
+        .border({ width: 1, color: PMColors.BORDER })
+        .onChange((value: string) => { this.feedbackContact = value; })
+
+      if (this.feedbackError !== '') {
+        Text(this.feedbackError).fontSize(PMFontSize.CAPTION).fontColor(PMColors.RISK)
+      }
+
+      Button(this.feedbackBusy ? '提交中…' : '提交反馈', { type: ButtonType.Normal })
+        .fontSize(PMFontSize.BUTTON)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(PMColors.SURFACE)
+        .backgroundColor(this.feedbackBusy ? PMColors.INK_MUTED : PMColors.BRAND)
+        .borderRadius(PMRadius.SM)
+        .height(48)
+        .width('100%')
+        .enabled(!this.feedbackBusy)
+        .onClick(() => { void this.submitFeedback(); })
+    }
+    .width('100%')
+    .padding({ left: PMSpacing.LG, right: PMSpacing.LG, top: PMSpacing.MD, bottom: PMSpacing.LG })
+  }
+
+  private openDeleteAccount(): void {    this.deleteAccountPassword = '';
     this.deleteAccountConfirmText = '';
     this.deleteAccountError = '';
     this.deleteAccountBusy = false;
@@ -2760,6 +2913,8 @@ struct Index {
       this.ApiSheet()
     } else if (this.settingsSheetMode === 'account') {
       this.AccountSheet()
+    } else if (this.settingsSheetMode === 'feedback') {
+      this.FeedbackSheet()
     } else if (this.settingsSheetMode === 'device') {
       this.DeviceSheet()
     } else if (this.settingsSheetMode === 'data') {

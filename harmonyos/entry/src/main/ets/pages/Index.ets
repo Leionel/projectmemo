@@ -29,6 +29,7 @@ import { deleteAccountConfirmError } from '../common/PrivacyConsentContract';
 import { SplashView } from '../components/SplashView';
 import { OnboardingView } from '../components/OnboardingView';
 import { DateOnly } from '../common/DateOnly';
+import { focusUnfinishedActionCount } from '../common/GlobalFocusPresentation';
 import { ReminderSettingsView } from '../components/ReminderSettingsView';
 import { ReadinessBreakdownSheet } from '../components/ReadinessBreakdownSheet';
 
@@ -1617,7 +1618,7 @@ struct Index {
             .backgroundColor(this.taskTabFilter === 'REMINDERS' ? PMColors.BRAND_LIGHT : PMColors.SURFACE)
             .fontColor(this.taskTabFilter === 'REMINDERS' ? PMColors.BRAND : PMColors.INK_SECONDARY)
             .accessibilitySelected(this.taskTabFilter === 'REMINDERS').onClick(() => { this.taskTabFilter = 'REMINDERS'; })
-          Button(`待办行动 ${this.allActions.filter((a: ActionItem) => a.status !== 'DONE' && a.status !== 'CANCELLED' && !a.isSimulated).length}`, { type: ButtonType.Normal })
+          Button(`待办行动 ${focusUnfinishedActionCount(this.allActions.filter((a: ActionItem) => !a.isSimulated).map((a: ActionItem) => a.status))}`, { type: ButtonType.Normal })
             .layoutWeight(1).constraintSize({ minHeight: 44 }).borderRadius(11).fontSize(14)
             .backgroundColor(this.taskTabFilter === 'ACTIONS' ? PMColors.BRAND_LIGHT : PMColors.SURFACE)
             .fontColor(this.taskTabFilter === 'ACTIONS' ? PMColors.BRAND : PMColors.INK_SECONDARY)

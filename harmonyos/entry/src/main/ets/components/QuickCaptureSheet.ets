@@ -6,6 +6,7 @@ import { MemoryService } from '../services/MemoryService';
 import { PersonalMemoryCommandInput, PersonalMemoryService } from '../services/PersonalMemoryService';
 import { ProjectService } from '../services/ProjectService';
 import { VoiceInputService } from '../services/VoiceInputService';
+import { ScanInputService } from '../services/ScanInputService';
 import { VoiceInputState, mergeVoiceTranscript, voiceStateLabel } from '../common/VoiceInputContract';
 import { PMColors, PMFontSize, PMRadius, PMSpacing } from '../common/DesignTokens';
 import { PMButton, PMSheetHeader } from './PMReferencePrimitives';
@@ -34,8 +35,10 @@ export struct QuickCaptureSheet {
   private personalService: PersonalMemoryService = new PersonalMemoryService();
   private projectService: ProjectService = new ProjectService();
   private voiceService: VoiceInputService = new VoiceInputService();
+  private scanService: ScanInputService = new ScanInputService();
   @State private voiceState: VoiceInputState = 'IDLE';
   @State private voiceError: string = '';
+  @State private scanning: boolean = false;
 
   aboutToAppear(): void { this.loadProjects(); }
   aboutToDisappear(): void { void this.voiceService.dispose(); }
@@ -62,6 +65,24 @@ export struct QuickCaptureSheet {
       },
       onError: (message: string): void => { this.voiceError = message; }
     });
+  }
+
+  /** 系统扫码回填：DOI / arXiv / ISBN / 分享码 / 链接统一转成可编辑草稿。 */
+  private async scanIntoDraft(): Promise<void> {
+    if (this.busy || this.scanning || this.voiceState === 'LISTENING') return;
+    this.scanning = true;
+    this.voiceError = '';
+    try {
+      const result = await this.scanService.scan(getContext(this) as common.Context);
+      if (!result.ok) {
+        if (result.reason === 'SCAN_UNAVAILABLE') this.voiceError = '扫码暂不可用，可手动输入线索';
+        return;
+      }
+      this.text = mergeVoiceTranscript(this.text, result.intent.draftText);
+      this.resetRequest();
+    } finally {
+      this.scanning = false;
+    }
   }
 
   private async loadProjects(): Promise<void> {
@@ -167,6 +188,16 @@ export struct QuickCaptureSheet {
           .enabled(!this.busy && this.voiceState !== 'REQUESTING_PERMISSION')
           .accessibilityText(voiceStateLabel(this.voiceState))
           .onClick(() => { void this.toggleVoice(); })
+        Button(this.scanning ? '扫码中…' : '扫码')
+          .constraintSize({ minHeight: 36 })
+          .fontSize(PMFontSize.CAPTION)
+          .fontColor(PMColors.INK_SECONDARY)
+          .backgroundColor(PMColors.SURFACE_SUBTLE)
+          .borderRadius(PMRadius.SM)
+          .padding({ left: 12, right: 12 })
+          .enabled(!this.busy && !this.scanning && this.voiceState !== 'LISTENING')
+          .accessibilityText('扫码录入文献 DOI、图书 ISBN 或分享链接')
+          .onClick(() => { void this.scanIntoDraft(); })
         if (this.voiceError !== '') {
           Text(this.voiceError).fontSize(PMFontSize.CAPTION).fontColor(PMColors.RISK).layoutWeight(1)
         } else if (this.voiceState === 'LISTENING') {

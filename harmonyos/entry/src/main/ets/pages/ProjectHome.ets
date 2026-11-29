@@ -28,6 +28,7 @@ import { attachmentSize, attachmentStatus } from '../common/AttachmentPresentati
 
 import { ProjectService } from '../services/ProjectService';
 import { SystemShareService } from '../services/SystemShareService';
+import { ScanInputService } from '../services/ScanInputService';
 import { Constants } from '../common/Constants';
 import { InterventionService } from '../services/InterventionService';
 import { MemoryService } from '../services/MemoryService';
@@ -303,7 +304,9 @@ struct ProjectHome {
 
   private projectService: ProjectService = new ProjectService();
   private systemShareService: SystemShareService = new SystemShareService();
+  private scanInputService: ScanInputService = new ScanInputService();
   @State private shareSnapshotBusy: boolean = false;
+  @State private scanBusy: boolean = false;
   private interventionService: InterventionService = new InterventionService();
   private memoryService: MemoryService = new MemoryService();
   private actionService: ActionService = new ActionService();
@@ -4005,6 +4008,26 @@ struct ProjectHome {
     }
   }
 
+  /** 系统扫码录入文献 DOI / ISBN / 链接线索，回填到记录草稿；失败保持原输入。 */
+  private async scanIntoCapture(): Promise<void> {
+    if (this.scanBusy) return;
+    this.scanBusy = true;
+    try {
+      const result = await this.scanInputService.scan(getContext(this) as common.Context);
+      if (!result.ok) {
+        if (result.reason === 'SCAN_UNAVAILABLE') promptAction.showToast({ message: '扫码暂不可用，可手动输入线索' });
+        return;
+      }
+      this.openCaptureEntry();
+      const draft = result.intent.draftText;
+      this.rawText = this.rawText.trim() === '' ? draft : `${this.rawText.trim()}\n${draft}`;
+      this.captureRequestId = '';
+      promptAction.showToast({ message: '已扫码填入，请核对后保存' });
+    } finally {
+      this.scanBusy = false;
+    }
+  }
+
   // 底部半模态记录面板：来源、回形针上传与文字沉淀在同一个面板内完成
   @Builder
   private CaptureSheet() {
@@ -4026,6 +4049,18 @@ struct ProjectHome {
         }
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
+
+        Button(this.scanBusy ? '扫码中…' : '扫码')
+          .constraintSize({ minHeight: 44 })
+          .fontSize(PMFontSize.CAPTION)
+          .fontColor(PMColors.INK_SECONDARY)
+          .backgroundColor(PMColors.SURFACE_SUBTLE)
+          .borderRadius(PMRadius.SM)
+          .padding({ left: 12, right: 12 })
+          .margin({ right: PMSpacing.SM })
+          .enabled(!this.scanBusy)
+          .accessibilityText('扫码录入 DOI、ISBN 或链接线索')
+          .onClick(() => { void this.scanIntoCapture(); })
 
         PMCloseButton({
           accessibilityLabel: '关闭记录面板',

@@ -10,6 +10,7 @@ import { PMColors, PMSpacing, PMRadius } from '../common/DesignTokens';
 import { MissionService } from '../services/MissionService';
 import { NativeMaterialService } from '../services/NativeMaterialService';
 import { AttachmentService } from '../services/AttachmentService';
+import { SystemShareService } from '../services/SystemShareService';
 import { NativeMaterialDraft, NativeMaterialPreview } from '../models/NativeMaterial';
 import { nativeMaterialFormat, nativeMaterialMime, nativeMaterialPreview, nativeMaterialLimit } from '../common/NativeMaterialContract';
 import { copyPickedFile, removePickedCopy } from '../common/PickedFile';
@@ -58,6 +59,8 @@ struct OutcomeWorkbenchPage {
   private service: MissionService = new MissionService();
   private nativeService: NativeMaterialService = new NativeMaterialService();
   private attachmentService: AttachmentService = new AttachmentService();
+  private systemShareService: SystemShareService = new SystemShareService();
+  @State private shareBusy: boolean = false;
   private visible: boolean = false;
   private generation: number = 0;
   private timer: number = -1;
@@ -232,6 +235,20 @@ struct OutcomeWorkbenchPage {
   }
 
   private shareArrived(): void { if (this.visible && this.appActive) this.consumeShare(); }
+  private async shareDelivery(): Promise<void> {
+    if (this.delivery === null || this.shareBusy) return;
+    const markdown = this.delivery.markdown;
+    const context = getContext(this) as common.UIAbilityContext;
+    this.shareBusy = true;
+    try {
+      const result = await this.systemShareService.shareMarkdownFile(context, `忆程交付稿-${this.missionId}.md`, markdown);
+      this.notice = result === 'SHARED' ? '已打开系统分享面板。' : '分享不可用，交付稿已复制到剪贴板。';
+    } catch (_e) {
+      this.notice = '分享不可用，交付稿已复制到剪贴板。';
+    } finally {
+      this.shareBusy = false;
+    }
+  }
   private consumeShare(): void {
     if (this.busy || this.nativeBusy || this.nativeDraft !== null || this.materialPending) return;
     if (this.shareConsumed >= this.shareSeq) return;
@@ -509,6 +526,8 @@ struct OutcomeWorkbenchPage {
     if (this.delivery !== null && this.delivery.revision === output.revision && !output.sourceAccessChanged) {
       Text(this.delivery.markdown).fontSize(13).fontColor(PMColors.INK_PRIMARY).copyOption(CopyOptions.InApp)
       PMButton({ label: '保存 Markdown', onAction: (): void => { this.prepareDelivery(output, true); }, disabled: this.deliveryBusy })
+      PMButton({ label: this.shareBusy ? '正在分享…' : '系统分享', secondary: true, disabled: this.shareBusy || this.deliveryBusy,
+        onAction: (): void => { void this.shareDelivery(); } })
       PMButton({ label: '收起交付预览', secondary: true, onAction: (): void => { this.delivery = null; } })
     } else {
       PMButton({ label: '预览交付稿', secondary: true, disabled: !this.fresh || this.deliveryBusy || !!output.sourceAccessChanged,

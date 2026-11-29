@@ -23,6 +23,7 @@ import nativeMaterialContractTest from './NativeMaterialContract.test';
 import privacyConsentContractTest from './PrivacyConsentContract.test';
 import onDeviceOcrContractTest from './OnDeviceOcrContract.test';
 import voiceInputContractTest from './VoiceInputContract.test';
+import systemShareContractTest from './SystemShareContract.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -50,6 +51,7 @@ export default function testsuite() {
   privacyConsentContractTest();
   onDeviceOcrContractTest();
   voiceInputContractTest();
+  systemShareContractTest();
 }
 
 

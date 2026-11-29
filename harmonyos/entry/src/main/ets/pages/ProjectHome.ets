@@ -27,6 +27,8 @@ import { Attachment } from '../models/Attachment';
 import { attachmentSize, attachmentStatus } from '../common/AttachmentPresentation';
 
 import { ProjectService } from '../services/ProjectService';
+import { SystemShareService } from '../services/SystemShareService';
+import { Constants } from '../common/Constants';
 import { InterventionService } from '../services/InterventionService';
 import { MemoryService } from '../services/MemoryService';
 import { MemoryLifecycleService } from '../services/MemoryLifecycleService';
@@ -300,6 +302,8 @@ struct ProjectHome {
   private alertEvidenceError(): void { alertError(this.evidenceError); }
 
   private projectService: ProjectService = new ProjectService();
+  private systemShareService: SystemShareService = new SystemShareService();
+  @State private shareSnapshotBusy: boolean = false;
   private interventionService: InterventionService = new InterventionService();
   private memoryService: MemoryService = new MemoryService();
   private actionService: ActionService = new ActionService();
@@ -2930,6 +2934,24 @@ struct ProjectHome {
     .constraintSize({ maxWidth: PMBreakpoint.barMaxWidth(this.widthBp) })
   }
 
+  /** 生成 7 天有效的 Web 只读进展页并交给系统分享；链接本身不含账号信息。 */
+  private async shareReadOnlyProgress(): Promise<void> {
+    if (this.shareSnapshotBusy || this.projectId === '') return;
+    this.shareSnapshotBusy = true;
+    try {
+      const snapshot = await this.projectService.createShareSnapshot(this.projectId);
+      const context = getContext(this) as common.UIAbilityContext;
+      const url = `${Constants.requireBaseUrl()}${snapshot.sharePath}`;
+      const result = await this.systemShareService.shareText(context, `${this.project.title} · 项目进展`,
+        `${this.project.title}\n${url}\n链接 7 天内有效，打开即可只读查看进展。`);
+      promptAction.showToast({ message: result === 'SHARED' ? '已打开系统分享面板' : '分享不可用，链接已复制到剪贴板' });
+    } catch (e) {
+      promptAction.showToast({ message: e instanceof ApiError ? e.message : '分享链接生成失败，请稍后重试' });
+    } finally {
+      this.shareSnapshotBusy = false;
+    }
+  }
+
   @Builder
   private ProjectBanner() {
     Column() {
@@ -2967,6 +2989,17 @@ struct ProjectHome {
             .borderRadius(PMRadius.SM)
             .onClick(() => {
               this.openMeetingEntry();
+            })
+
+          Button(this.shareSnapshotBusy ? '生成中…' : '分享进展').type(ButtonType.Normal)
+            .constraintSize({ minHeight: 48 })
+            .fontSize(PMFontSize.CAPTION)
+            .fontColor(PMColors.INK_SECONDARY)
+            .backgroundColor(PMColors.SURFACE_SUBTLE)
+            .borderRadius(PMRadius.SM)
+            .enabled(!this.shareSnapshotBusy)
+            .onClick(() => {
+              void this.shareReadOnlyProgress();
             })
         }
       }

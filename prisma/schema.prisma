@@ -135,6 +135,7 @@ model Project {
   mergeReceipts MemoryMergeReceipt[]
   actionReminders ActionReminder[]
   reminderRequests ActionReminderRequest[]
+  shareSnapshots ProjectShareSnapshot[]
 
   @@index([updatedAt])
   @@index([archivedAt])
@@ -1075,6 +1076,21 @@ model GlobalCloudDailyUsage {
   day       String   @id
   used      Int      @default(0)
   updatedAt DateTime @updatedAt
+}
+
+/// 7 天有效的 Web 只读进展快照：快照内容是脱敏后的展示数据，不含账号、附件或个人记忆。
+model ProjectShareSnapshot {
+  id              String    @id @default(cuid())
+  projectId       String
+  project         Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  createdByUserId String
+  token           String    @unique
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  snapshotJson    Json
+  createdAt       DateTime  @default(now())
+
+  @@index([projectId, createdAt])
 }
 
 

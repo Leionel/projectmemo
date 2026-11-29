@@ -106,6 +106,11 @@ export class ProjectService {
     return result.deletion.message;
   }
 
+  /** 创建 7 天有效的只读进展快照：分享链接由调用方拼接服务端地址后交给系统分享。 */
+  async createShareSnapshot(projectId: string): Promise<ShareSnapshotResult> {
+    return this.client.post<ShareSnapshotResult>(`/api/projects/${projectId}/share-snapshots`, undefined);
+  }
+
   async evaluateProject(id: string, scenario?: string, clearSimulation: boolean = false): Promise<EvaluateResponse> {
     const body: EvaluateProjectInput = new EvaluateProjectInput();
     if (scenario !== undefined && scenario !== '') {
@@ -120,4 +125,12 @@ export class ProjectService {
 
 class ProjectDeletionResponse {
   deletion: ProjectDeletionInfo = new ProjectDeletionInfo();
+}
+
+/** 7 天有效的 Web 只读进展快照创建结果。 */
+export class ShareSnapshotResult {
+  id: string = '';
+  token: string = '';
+  sharePath: string = '';
+  expiresAt: string = '';
 }

@@ -1033,8 +1033,25 @@ model User {
   memoryPolicy UserMemoryPolicy?
   memoryControlReceipts UserMemoryControlReceipt[]
   intakeDrafts ProjectIntakeDraft[]
+  /// Huawei Account Kit 主体预留：企业主体开通后回填华为 UnionID，当前登录不依赖它。
+  huaweiUnionId String? @unique
+  pushTokens DevicePushToken[]
 
   @@index([username])
+}
+
+/// 端侧推送令牌：当前只登记设备与归属用户，Push Kit 未配置时 dispatch 安全跳过。
+model DevicePushToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  platform  String   @default("HARMONY")
+  pushToken String   @unique
+  deviceKey String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, platform])
 }
 
 // User-owned work guidance, not project facts or tool authorization.

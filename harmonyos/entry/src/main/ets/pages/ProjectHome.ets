@@ -41,6 +41,8 @@ import { ArtifactService } from '../services/ArtifactService';
 import { CopilotService } from '../services/CopilotService';
 import { NotificationService } from '../services/NotificationService';
 import { AttachmentService } from '../services/AttachmentService';
+import { OnDeviceOcrService } from '../services/OnDeviceOcrService';
+import { buildOcrMetricsSummary, formatOcrCaptureDraft, shouldOfferTextOnlyUpload } from '../common/OnDeviceOcrContract';
 import { MilestoneService } from '../services/MilestoneService';
 import { WidgetDataService } from '../services/WidgetDataService';
 import { ReentryService, EpisodePreviewBody, EpisodeConfirmBody } from '../services/ReentryService';
@@ -316,6 +318,7 @@ struct ProjectHome {
   private copilotService: CopilotService = new CopilotService();
   private notificationService: NotificationService = new NotificationService();
   private attachmentService: AttachmentService = new AttachmentService();
+  private ocrService: OnDeviceOcrService = new OnDeviceOcrService();
   private milestoneService: MilestoneService = new MilestoneService();
   private reentryService: ReentryService = new ReentryService();
   @State reentry: ReentryData | null = null;
@@ -591,7 +594,10 @@ struct ProjectHome {
       };
       const result = await cameraPicker.pick(context, [cameraPicker.PickerMediaType.PHOTO], profile);
       if (result.resultCode === 0 && fileIo.statSync(localPath).size > 0) {
-        await this.uploadAttachment(localPath, `project-photo-${Date.now()}.jpg`, 'image/jpeg');
+        const fileName = `project-photo-${Date.now()}.jpg`;
+        // 端侧能读出足够文字时优先"只存文字"，读不出则无感回退原图上传。
+        if (await this.tryUseOnDeviceOcr(localPath, fileName)) return;
+        await this.uploadAttachment(localPath, fileName, 'image/jpeg');
       }
     } catch (error) {
       this.attachmentFeedback = '相机不可用，可以改从相册选图片';
@@ -608,10 +614,50 @@ struct ProjectHome {
       options.maxSelectNumber = 1;
       const result = await new photoAccessHelper.PhotoViewPicker().select(options);
       if (result.photoUris.length > 0) {
-        await this.uploadAttachment(result.photoUris[0], `project-image-${Date.now()}.jpg`, 'image/jpeg');
+        const fileName = `project-image-${Date.now()}.jpg`;
+        if (await this.tryUseOnDeviceOcr(result.photoUris[0], fileName)) return;
+        await this.uploadAttachment(result.photoUris[0], fileName, 'image/jpeg');
       }
     } catch (error) {
       this.attachmentFeedback = '未选择图片或图片选择器不可用';
+    }
+  }
+
+  /**
+   * 端侧 OCR 预筛：识别出足够文字时让用户选择"只存识别文本"或"上传原图"。
+   * 返回 true 表示本次图片已按用户选择处理完，不再走原图上传。
+   */
+  private async tryUseOnDeviceOcr(source: string, fileName: string): Promise<boolean> {
+    const ocr = await this.ocrService.recognize(source);
+    if (!ocr.ok || !shouldOfferTextOnlyUpload(ocr.text)) return false;
+    const preview = ocr.text.length > 160 ? ocr.text.slice(0, 160) + '…' : ocr.text;
+    let choice = -1;
+    try {
+      choice = (await promptAction.showDialog({
+        title: '已端侧识别文字',
+        message: `${preview}\n\n${buildOcrMetricsSummary(ocr.charCount, ocr.elapsedMs, ocr.originalBytes)}`,
+        buttons: [{ text: '上传原图', color: '#0A7EA4' }, { text: '仅存识别文本', color: '#0A7EA4' }]
+      })).index;
+    } catch (_e) {
+      return false;
+    }
+    if (choice !== 1) return false;
+    await this.saveOnDeviceOcrCapture(fileName, ocr.text);
+    return true;
+  }
+
+  private async saveOnDeviceOcrCapture(fileName: string, text: string): Promise<void> {
+    const captureToken = SessionStore.getToken();
+    this.attachmentFeedback = '正在保存端侧识别文本…';
+    try {
+      const saved = await this.memoryService.capture(this.projectId, formatOcrCaptureDraft(fileName, text), '端侧OCR', this.newCaptureRequestId());
+      if (captureToken !== SessionStore.getToken()) return;
+      if (this.materialOwnerId === SessionStore.getUser().id && saved.captureId !== '') this.materialSourceId = `capture:${saved.captureId}`;
+      this.attachmentFeedback = '已仅存端侧识别文本，原图未上传。';
+      promptAction.showToast({ message: '已保存端侧识别文字' });
+      await this.loadAllData();
+    } catch (e) {
+      this.attachmentFeedback = e instanceof ApiError ? e.message : '端侧识别文本保存失败';
     }
   }
 

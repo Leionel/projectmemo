@@ -9,6 +9,8 @@ import { PMButton, PMStatusPill } from '../components/PMReferencePrimitives';
 import { PMColors, PMFontSize, PMRadius, PMSpacing } from '../common/DesignTokens';
 import { ApiError } from '../models/Project';
 import { IntakeService } from '../services/IntakeService';
+import { OnDeviceOcrService } from '../services/OnDeviceOcrService';
+import { buildOcrMetricsSummary, formatOcrCaptureDraft, shouldOfferTextOnlyUpload } from '../common/OnDeviceOcrContract';
 import { SessionStore } from '../services/SessionStore';
 import {
   intakeAppliedObjective, intakeCanConfirm, intakeCoverageItemLabel, intakeFailureLabel, intakeFileName, intakeMaterialStatusLabel, intakeCoverageSummary, intakeEditableFields, intakeOriginalPageMatches, intakeOriginalViewKey, intakeSyncSummary, intakeUnderstandingLabel,
@@ -44,6 +46,7 @@ struct ProjectIntake {
   @State private materialTextHasMore: boolean = false;
   @State private materialTextLoading: boolean = false;
   private service: IntakeService = new IntakeService();
+  private ocrService: OnDeviceOcrService = new OnDeviceOcrService();
   private confirmRequestId: string = '';
   private requestKeys: Map<string, string> = new Map<string, string>();
   private confirmPayload: string = '';
@@ -223,14 +226,19 @@ struct ProjectIntake {
 
   // 系统相机写入应用缓存，不申请相机权限；上传结束即删除缓存副本。
   private async takePhoto(): Promise<void> {
-    if (!(await this.confirmImageProcessing())) return;
     const context = getContext(this) as common.UIAbilityContext;
     const localPath = `${context.cacheDir}/intake-photo-${Date.now()}.jpg`;
     try {
       fileIo.closeSync(fileIo.openSync(localPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC));
       const profile: cameraPicker.PickerProfile = { cameraPosition: camera.CameraPosition.CAMERA_POSITION_BACK, saveUri: fileUri.getUriFromPath(localPath) };
       const result = await cameraPicker.pick(context, [cameraPicker.PickerMediaType.PHOTO], profile);
-      if (result.resultCode === 0 && fileIo.statSync(localPath).size > 0) await this.uploadFile(localPath, `photo-${Date.now()}.jpg`, 'image/jpeg');
+      if (result.resultCode === 0 && fileIo.statSync(localPath).size > 0) {
+        const name = `photo-${Date.now()}.jpg`;
+        // 端侧 OCR 能抽出足够的文字时直接填入材料，省去把整张图送云模型。
+        if (await this.tryOnDeviceOcr(localPath, name)) return;
+        if (!(await this.confirmImageProcessing())) return;
+        await this.uploadFile(localPath, name, 'image/jpeg');
+      }
     } catch (_e) {
       this.error = '相机不可用，可以改从相册选图片';
     } finally {
@@ -239,7 +247,6 @@ struct ProjectIntake {
   }
 
   private async pickImage(): Promise<void> {
-    if (!(await this.confirmImageProcessing())) return;
     let uri = '';
     try {
       const options = new photoAccessHelper.PhotoSelectOptions();
@@ -249,7 +256,20 @@ struct ProjectIntake {
       if (result.photoUris.length === 0) return;
       uri = result.photoUris[0];
     } catch (_e) { return; }
-    await this.uploadPicked(uri, intakeFileName(uri, `image-${Date.now()}.jpg`), 'image/jpeg');
+    const name = intakeFileName(uri, `image-${Date.now()}.jpg`);
+    if (await this.tryOnDeviceOcr(uri, name)) return;
+    if (!(await this.confirmImageProcessing())) return;
+    await this.uploadPicked(uri, name, 'image/jpeg');
+  }
+
+  /** 端侧 OCR 预筛：识别出足够文字时直接追加到建项材料正文，失败则保持原图片上传。 */
+  private async tryOnDeviceOcr(source: string, fileName: string): Promise<boolean> {
+    const ocr = await this.ocrService.recognize(source);
+    if (!ocr.ok || !shouldOfferTextOnlyUpload(ocr.text)) return false;
+    const draft = formatOcrCaptureDraft(fileName, ocr.text);
+    this.material = this.material.trim() === '' ? draft : `${this.material.trim()}\n\n${draft}`;
+    this.notice = `${buildOcrMetricsSummary(ocr.charCount, ocr.elapsedMs, ocr.originalBytes)}；已填入材料，原图未上传。`;
+    return true;
   }
 
   private async pickPdf(): Promise<void> {

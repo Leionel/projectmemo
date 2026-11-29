@@ -21,6 +21,7 @@ import missionRecoveryRegressionTest from './MissionRecoveryRegression.test';
 import missionWorkbenchTest from './MissionWorkbench.test';
 import nativeMaterialContractTest from './NativeMaterialContract.test';
 import privacyConsentContractTest from './PrivacyConsentContract.test';
+import onDeviceOcrContractTest from './OnDeviceOcrContract.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -46,6 +47,7 @@ export default function testsuite() {
   missionWorkbenchTest();
   nativeMaterialContractTest();
   privacyConsentContractTest();
+  onDeviceOcrContractTest();
 }
 
 

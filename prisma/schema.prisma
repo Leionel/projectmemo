@@ -57,6 +57,7 @@ enum InterventionStatus {
 enum ActionStatus {
   TODO
   DOING
+  BLOCKED
   DONE
   CANCELLED
 }

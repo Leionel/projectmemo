@@ -24,6 +24,7 @@ import privacyConsentContractTest from './PrivacyConsentContract.test';
 import onDeviceOcrContractTest from './OnDeviceOcrContract.test';
 import voiceInputContractTest from './VoiceInputContract.test';
 import systemShareContractTest from './SystemShareContract.test';
+import actionLifecycleContractTest from './ActionLifecycleContract.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -52,6 +53,7 @@ export default function testsuite() {
   onDeviceOcrContractTest();
   voiceInputContractTest();
   systemShareContractTest();
+  actionLifecycleContractTest();
 }
 
 

@@ -21,6 +21,8 @@ import { PMCloseButton } from '../components/PMReferencePrimitives';
 import { StatusBadge } from '../components/MetricBadge';
 import { LoadingStateView, ErrorStateView, EmptyStateView } from '../components/AsyncStateView';
 import { TextFormatters } from '../common/TextFormatters';
+import { ActionTransition, allowedActionTransitions, actionStatusForTransition, transitionLabel,
+  transitionConfirmMessage, validateActionEditInput, dueAtIsoFromDateInput } from '../common/ActionLifecycleContract';
 
 @Entry
 @Component
@@ -44,6 +46,13 @@ struct ActionBoard {
   @State feasibilityFor: FeasibilityAssessment = new FeasibilityAssessment();
   @State isLoadingFeasibility: boolean = false;
   @State isCreatingDepTask: boolean = false;
+
+  // 编辑与生命周期流转：编辑内容/截止日，阻塞/恢复/取消
+  @State editActionId: string = '';
+  @State editTitle: string = '';
+  @State editDescription: string = '';
+  @State editDueDate: string = '';
+  @State editBusy: boolean = false;
 
   // ---- R2 可执行安排：只安排当前 READY 的行动 ----
   private reentryService: ReentryService = new ReentryService();
@@ -355,11 +364,84 @@ struct ActionBoard {
     if (action.status === 'TODO') {
       items.push({ value: this.startingActionId === action.id ? '启动中…' : '开始行动', action: (): void => { this.startAction(action.id); } } as MenuElement);
     }
+    if (action.status !== 'DONE' && action.status !== 'CANCELLED') {
+      items.push({ value: '编辑内容与截止日', action: (): void => { this.openActionEditor(action); } } as MenuElement);
+      const transitions: ActionTransition[] = allowedActionTransitions(action.status);
+      for (let i = 0; i < transitions.length; i++) {
+        const transition = transitions[i];
+        // 「开始行动」已作为主菜单项，这里不再重复同一迁移。
+        if (transition === 'IN_PROGRESS' && action.status === 'TODO') continue;
+        items.push({ value: transitionLabel(transition), action: (): void => { this.requestTransition(action, transition); } } as MenuElement);
+      }
+    }
     items.push({ value: this.isLoadingFeasibility ? '检查中…' : '看看能否安排', action: (): void => { this.openFeasibility(action.id); } } as MenuElement);
     if (this.reminderAvailable) {
       items.push({ value: this.reminderForActionId === action.id ? '收起提醒设置' : '日历提醒', action: (): void => { this.reminderForActionId = this.reminderForActionId === action.id ? '' : action.id; } } as MenuElement);
     }
     return items;
+  }
+
+  private openActionEditor(action: ActionItem): void {
+    this.dialogError = '';
+    this.editActionId = action.id;
+    this.editTitle = action.title;
+    this.editDescription = action.description ?? '';
+    this.editDueDate = (action.dueAt ?? '') !== '' ? TextFormatters.shanghaiDate(action.dueAt ?? '') : '';
+  }
+
+  private closeActionEditor(): void {
+    if (this.editBusy) return;
+    this.editActionId = '';
+    this.editTitle = '';
+    this.editDescription = '';
+    this.editDueDate = '';
+  }
+
+  private async submitActionEdit(): Promise<void> {
+    if (this.editBusy || this.editActionId === '') return;
+    const validation: string = validateActionEditInput(this.editTitle, this.editDescription);
+    if (validation !== '') {
+      this.dialogError = validation;
+      return;
+    }
+    this.editBusy = true;
+    try {
+      await this.actionService.updateContent(this.projectId, this.editActionId, this.editTitle.trim(), this.editDescription.trim());
+      const dueIso = dueAtIsoFromDateInput(this.editDueDate);
+      if (dueIso !== '') await this.actionService.updateDueAt(this.projectId, this.editActionId, dueIso);
+      this.closeActionEditor();
+      promptAction.showToast({ message: '行动已更新' });
+      await this.loadActions();
+    } catch (e) {
+      this.dialogError = e instanceof ApiError ? e.message : '行动更新失败，请稍后重试';
+    } finally {
+      this.editBusy = false;
+    }
+  }
+
+  private requestTransition(action: ActionItem, transition: ActionTransition): void {
+    const message = transitionConfirmMessage(transition, action.title);
+    if (message === '') {
+      void this.applyActionTransition(action.id, transition);
+      return;
+    }
+    promptAction.showDialog({
+      title: transitionLabel(transition),
+      message: message,
+      buttons: [{ text: '取消', color: '#666666' }, { text: transition === 'CANCELLED' ? '取消行动' : '确认', color: '#CF3B2B' }]
+    }).then((result) => {
+      if (result.index === 1) void this.applyActionTransition(action.id, transition);
+    }).catch(() => {});
+  }
+
+  private async applyActionTransition(actionId: string, transition: ActionTransition): Promise<void> {
+    try {
+      await this.actionService.updateStatus(this.projectId, actionId, actionStatusForTransition(transition));
+      promptAction.showToast({ message: '行动状态已更新' });
+      await this.loadActions();
+    } catch (e) {
+      this.dialogError = e instanceof ApiError ? e.message : '状态更新失败，请稍后重试';
+    }
   }
 
   @Builder
@@ -823,7 +905,7 @@ struct ActionBoard {
       }
       if (action.status === 'DOING') {
         doing.push(action);
-      } else if (action.status === 'TODO') {
+      } else if (action.status === 'TODO' || action.status === 'BLOCKED') {
         todo.push(action);
       } else if (action.status === 'DONE') {
         done.push(action);
@@ -1497,6 +1579,94 @@ struct ActionBoard {
             .margin({ top: PMSpacing.LG })
             .width('100%')
             .justifyContent(FlexAlign.End)
+          }
+          .width('100%')
+          .padding(PMSpacing.LG)
+          .backgroundColor(PMColors.SURFACE)
+          .borderRadius(PMRadius.LG)
+          .border({ width: 1, color: PMColors.BORDER })
+          .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor(PMColors.SCRIM)
+        .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+        .padding({ left: PMSpacing.XL, right: PMSpacing.XL })
+        .justifyContent(FlexAlign.Center)
+      }
+
+      // 行动编辑弹窗：标题 / 说明 / 截止日；阻塞与取消走二次确认菜单
+      if (this.editActionId !== '') {
+        Column() {
+          Column() {
+            Row() {
+              Text('编辑行动')
+                .fontSize(PMFontSize.PAGE_TITLE)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(PMColors.INK_PRIMARY)
+                .layoutWeight(1)
+              PMCloseButton({
+                accessibilityLabel: '关闭行动编辑',
+                onAction: (): void => { this.closeActionEditor(); }
+              })
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Center)
+
+            TextInput({ text: this.editTitle, placeholder: '行动标题' })
+              .onChange((value: string) => { this.editTitle = value; })
+              .fontSize(PMFontSize.BODY)
+              .height(44)
+              .backgroundColor(PMColors.SURFACE_SUBTLE)
+              .borderRadius(PMRadius.SM)
+              .border({ width: 1, color: PMColors.BORDER })
+              .margin({ top: PMSpacing.MD })
+
+            TextArea({ text: this.editDescription, placeholder: '预期结果（选填）' })
+              .onChange((value: string) => { this.editDescription = value; })
+              .fontSize(PMFontSize.BODY)
+              .height(88)
+              .backgroundColor(PMColors.SURFACE_SUBTLE)
+              .borderRadius(PMRadius.SM)
+              .border({ width: 1, color: PMColors.BORDER })
+              .margin({ top: PMSpacing.SM })
+
+            TextInput({ text: this.editDueDate, placeholder: '截止日 YYYY-MM-DD（留空保持原截止日）' })
+              .onChange((value: string) => { this.editDueDate = value; })
+              .fontSize(PMFontSize.BODY)
+              .height(44)
+              .backgroundColor(PMColors.SURFACE_SUBTLE)
+              .borderRadius(PMRadius.SM)
+              .border({ width: 1, color: PMColors.BORDER })
+              .margin({ top: PMSpacing.SM })
+
+            if (this.dialogError !== '') {
+              Text(this.dialogError).fontSize(PMFontSize.BODY).fontColor(PMColors.RISK).margin({ top: PMSpacing.XS })
+            }
+
+            Row() {
+              Button('取消').type(ButtonType.Normal)
+                .fontSize(PMFontSize.BUTTON)
+                .fontColor(PMColors.INK_SECONDARY)
+                .backgroundColor(PMColors.SURFACE_SUBTLE)
+                .borderRadius(PMRadius.SM)
+                .height(48)
+                .enabled(!this.editBusy)
+                .onClick(() => { this.closeActionEditor(); })
+              Button(this.editBusy ? '保存中…' : '保存').type(ButtonType.Normal)
+                .fontSize(PMFontSize.BUTTON)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(PMColors.SURFACE)
+                .backgroundColor(this.editBusy ? PMColors.INK_MUTED : PMColors.BRAND)
+                .borderRadius(PMRadius.SM)
+                .height(48)
+                .margin({ left: PMSpacing.MD })
+                .enabled(!this.editBusy)
+                .onClick(() => { void this.submitActionEdit(); })
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.End)
+            .margin({ top: PMSpacing.LG })
           }
           .width('100%')
           .padding(PMSpacing.LG)

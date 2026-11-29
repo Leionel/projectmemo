@@ -11,6 +11,7 @@ import { ApiError } from '../models/Project';
 import { IntakeService } from '../services/IntakeService';
 import { OnDeviceOcrService } from '../services/OnDeviceOcrService';
 import { buildOcrMetricsSummary, formatOcrCaptureDraft, shouldOfferTextOnlyUpload } from '../common/OnDeviceOcrContract';
+import { SCENARIO_TEMPLATES, ScenarioTemplate } from '../common/ScenarioTemplates';
 import { SessionStore } from '../services/SessionStore';
 import {
   intakeAppliedObjective, intakeCanConfirm, intakeCoverageItemLabel, intakeFailureLabel, intakeFileName, intakeMaterialStatusLabel, intakeCoverageSummary, intakeEditableFields, intakeOriginalPageMatches, intakeOriginalViewKey, intakeSyncSummary, intakeUnderstandingLabel,
@@ -32,6 +33,10 @@ struct ProjectIntake {
   @State private material: string = '';
   @State private correction: string = '';
   @State private accepted: IntakeAcceptedFields = new IntakeAcceptedFields();
+  // 大众化模板：选一个起点后只预填 scenario 与输入占位提示，不伪造用户内容。
+  @State private selectedTemplateId: string = '';
+  @State private templateTitleHint: string = '';
+  @State private templateGoalHint: string = '';
   @State private busy: boolean = false;
   @State @Watch('showError') private error: string = '';
   @State @Watch('showNotice') private notice: string = '';
@@ -541,13 +546,42 @@ struct ProjectIntake {
   @Builder private ConfirmFields() {
     Column({ space: 10 }) {
       Text('写进项目的字段（可以直接改）').fontSize(PMFontSize.CAPTION).fontColor(PMColors.INK_TERTIARY)
-      TextInput({ text: this.accepted.title, placeholder: '项目名称' })
+      TextInput({ text: this.accepted.title, placeholder: this.templateTitleHint === '' ? '项目名称' : this.templateTitleHint })
         .onChange((value: string) => { this.acceptedDirty = true; this.accepted.title = value; }).height(44)
       TextArea({ text: this.accepted.description, placeholder: '项目描述' })
         .onChange((value: string) => { this.acceptedDirty = true; this.accepted.description = value; }).height(76)
-      TextArea({ text: this.accepted.goal, placeholder: '项目目标' })
+      TextArea({ text: this.accepted.goal, placeholder: this.templateGoalHint === '' ? '项目目标' : this.templateGoalHint })
         .onChange((value: string) => { this.acceptedDirty = true; this.accepted.goal = value; }).height(76)
     }.width('100%').alignItems(HorizontalAlign.Start)
+  }
+
+  /** 模板只影响建项引导（scenario 与占位提示），不改写用户已填写的内容。 */
+  private applyScenarioTemplate(template: ScenarioTemplate): void {
+    this.selectedTemplateId = template.id;
+    this.templateTitleHint = template.titleHint;
+    this.templateGoalHint = template.goalHint;
+    this.accepted.scenario = template.scenario;
+    this.acceptedDirty = true;
+  }
+
+  @Builder private ScenarioTemplateChips() {
+    Scroll() {
+      Row({ space: 8 }) {
+        ForEach(SCENARIO_TEMPLATES, (template: ScenarioTemplate) => {
+          Text(template.label)
+            .fontSize(PMFontSize.SECONDARY)
+            .fontColor(this.selectedTemplateId === template.id ? PMColors.BRAND : PMColors.INK_SECONDARY)
+            .backgroundColor(this.selectedTemplateId === template.id ? PMColors.BRAND_LIGHT : PMColors.SURFACE_SUBTLE)
+            .borderRadius(PMRadius.FULL)
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .accessibilitySelected(this.selectedTemplateId === template.id)
+            .onClick(() => { this.applyScenarioTemplate(template); })
+        }, (template: ScenarioTemplate) => template.id)
+      }.padding({ right: 12 })
+    }
+    .scrollable(ScrollDirection.Horizontal)
+    .scrollBar(BarState.Off)
+    .width('100%')
   }
 
   build() {
@@ -557,6 +591,10 @@ struct ProjectIntake {
       Scroll() {
         Column({ space: 14 }) {
           if (this.busy) Text('处理中…').fontSize(PMFontSize.CAPTION).fontColor(PMColors.INK_TERTIARY)
+
+          if (this.projectId === '' && this.preview.draftId === '') {
+            this.ScenarioTemplateChips()
+          }
 
           if (this.projectId === '') {
             Column({ space: 8 }) {

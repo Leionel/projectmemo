@@ -72,6 +72,16 @@ describe("AI content labeling", () => {
     expect(applyExplicitAiLabel(labeled, meta)).toBe(labeled);
   });
 
+  it("regenerates incomplete import metadata for the current content id", () => {
+    const meta = buildAigcMetadata("current-artifact", "2026-11-29T09:00:00.000Z");
+    const imported = ['---', 'aigc_label: "AI_GENERATED"', 'aigc_produce_id: "other-document"', '---', AI_EXPLICIT_NOTICE, '旧交付稿'].join("\n");
+    const labeled = applyExplicitAiLabel(imported, meta);
+    expect(labeled).toContain('aigc_produce_id: "current-artifact"');
+    expect(labeled).not.toContain("other-document");
+    expect(labeled.split(AI_EXPLICIT_NOTICE)).toHaveLength(2);
+    expect(applyExplicitAiLabel(labeled, meta)).toBe(labeled);
+  });
+
   it("builds JSON export metadata for AIGC disclosure", () => {
     const meta = buildAigcMetadata("artifact-abc", "2026-11-29T09:00:00.000Z");
     const payload = buildAiExportJson(
@@ -83,7 +93,8 @@ describe("AI content labeling", () => {
     expect(payload.aigcMetadata.ProduceID).toBe("artifact-abc");
     expect(typeof payload.aigcMetadata.ReservedCode1).toBe("string");
     expect(payload.aigcMetadata.ReservedCode1.length).toBeGreaterThan(0);
-    expect(payload.content).toBe("正文");
+    expect(payload.content).toContain(AI_EXPLICIT_NOTICE);
+    expect(payload.content).toContain("正文");
   });
 });
 
@@ -115,7 +126,8 @@ describe("GET /api/projects/[id]/artifacts/[artifactId]/export", () => {
     const payload = await response.json();
     expect(payload.aigcMetadata.Label).toBe("AI_GENERATED");
     expect(payload.aigcMetadata.ContentProducer).toBe("ProjectMemo");
-    expect(payload.content).toBe("# 阶段汇报\n正文内容");
+    expect(payload.content).toContain(AI_EXPLICIT_NOTICE);
+    expect(payload.content).toContain("# 阶段汇报\n正文内容");
   });
 
   it("rejects unauthenticated and cross-user access", async () => {

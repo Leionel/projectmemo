@@ -6,6 +6,7 @@ import { normalizeOcrText } from '../common/OnDeviceOcrContract';
 
 const TAG = 'OnDeviceOcrService';
 const DOMAIN = 0x0000;
+const OCR_MAX_SIDE = 2400;
 
 export interface OnDeviceOcrResult {
   ok: boolean;
@@ -22,8 +23,11 @@ export interface OnDeviceOcrResult {
  * 绝不阻塞既有原图上传主链路。
  */
 export class OnDeviceOcrService {
+  private static busy: boolean = false;
   async recognize(uriOrPath: string): Promise<OnDeviceOcrResult> {
     const startedAt = Date.now();
+    if (OnDeviceOcrService.busy) return this.unavailable(startedAt, 0);
+    OnDeviceOcrService.busy = true;
     let fileDescriptor: number = -1;
     let imageSource: image.ImageSource | undefined = undefined;
     let pixelMap: image.PixelMap | undefined = undefined;
@@ -33,7 +37,12 @@ export class OnDeviceOcrService {
       fileDescriptor = fileIo.openSync(uriOrPath, fileIo.OpenMode.READ_ONLY).fd;
       originalBytes = fileIo.statSync(fileDescriptor).size;
       imageSource = image.createImageSource(fileDescriptor);
-      pixelMap = await imageSource.createPixelMap();
+      const size = imageSource.getImageInfoSync().size;
+      if (size.width <= 0 || size.height <= 0 || size.width * size.height > 50_000_000) return this.unavailable(startedAt, originalBytes);
+      const scale = Math.min(1, OCR_MAX_SIDE / Math.max(size.width, size.height));
+      pixelMap = await imageSource.createPixelMap({
+        desiredSize: { width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) }
+      });
       initialized = await textRecognition.init();
       if (!initialized) return this.unavailable(startedAt, originalBytes);
       const result = await textRecognition.recognizeText({ pixelMap: pixelMap }, { isDirectionDetectionSupported: true });
@@ -56,6 +65,7 @@ export class OnDeviceOcrService {
       if (imageSource !== undefined) { try { await imageSource.release(); } catch (_e) {} }
       if (initialized) { try { await textRecognition.release(); } catch (_e) {} }
       if (fileDescriptor >= 0) { try { fileIo.closeSync(fileDescriptor); } catch (_e) {} }
+      OnDeviceOcrService.busy = false;
     }
   }
 

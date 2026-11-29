@@ -40,12 +40,13 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
 
+    const originalOnly = new URL(request.url).searchParams.get("processing") === "original-only";
     const result = await processAttachmentUpload({
       projectId,
       fileName: file.name,
       mimeType: file.type || "application/octet-stream",
       buffer,
-    });
+    }, { originalOnly });
 
     return NextResponse.json(result, { status: 201 });
   } catch (error) {

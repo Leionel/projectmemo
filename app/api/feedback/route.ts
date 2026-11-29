@@ -25,23 +25,25 @@ export async function POST(request: Request) {
     }
 
     const dayStart = new Date(`${shanghaiDay()}T00:00:00+08:00`);
-    const todayCount = await db.feedbackReport.count({ where: { userId: user.id, createdAt: { gte: dayStart } } });
-    if (todayCount >= DAILY_FEEDBACK_LIMIT) {
-      throw new AppError(
-        "FEEDBACK_RATE_LIMITED",
-        "今日提交反馈已达上限，请明天再试或发邮件至 sxshaw593730@163.com",
-        429,
-      );
-    }
+    const report = await db.$transaction(async (tx) => {
+      const todayCount = await tx.feedbackReport.count({ where: { userId: user.id, createdAt: { gte: dayStart } } });
+      if (todayCount >= DAILY_FEEDBACK_LIMIT) {
+        throw new AppError(
+          "FEEDBACK_RATE_LIMITED",
+          "今日提交反馈已达上限，请明天再试或发邮件至 sxshaw593730@163.com",
+          429,
+        );
+      }
 
-    const report = await db.feedbackReport.create({
-      data: {
-        userId: user.id,
-        category: parsed.data.category,
-        content: parsed.data.content,
-        contact: parsed.data.contact ?? null,
-      },
-      select: { id: true, category: true, createdAt: true },
+      return tx.feedbackReport.create({
+        data: {
+          userId: user.id,
+          category: parsed.data.category,
+          content: parsed.data.content,
+          contact: parsed.data.contact ?? null,
+        },
+        select: { id: true, category: true, createdAt: true },
+      });
     });
     return NextResponse.json(
       { id: report.id, category: report.category, createdAt: report.createdAt.toISOString() },

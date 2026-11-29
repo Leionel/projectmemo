@@ -200,17 +200,24 @@ struct ProjectIntake {
     }
   }
 
+  @State private attachmentPickerOpen: boolean = false;
+
   private async chooseAttachment(): Promise<void> {
-    if (this.busy) return;
-    let index = -1;
+    if (this.busy || this.attachmentPickerOpen) return;
+    this.attachmentPickerOpen = true;
     try {
-      index = (await promptAction.showActionMenu({ title: '添加附件', buttons: [
-        { text: '拍照', color: '#0A7EA4' }, { text: '从相册选图片', color: '#0A7EA4' }, { text: '选择 PDF', color: '#0A7EA4' }
-      ] })).index;
-    } catch (_e) { return; }
-    if (index === 0) await this.takePhoto();
-    else if (index === 1) await this.pickImage();
-    else if (index === 2) await this.pickPdf();
+      let index: number;
+      try {
+        index = (await promptAction.showActionMenu({ title: '添加附件', buttons: [
+          { text: '拍照', color: '#0A7EA4' }, { text: '从相册选图片', color: '#0A7EA4' }, { text: '选择 PDF', color: '#0A7EA4' }
+        ] })).index;
+      } catch (_cancelled) { return; }
+      if (index === 0) await this.takePhoto();
+      else if (index === 1) await this.pickImage();
+      else if (index === 2) await this.pickPdf();
+    } finally {
+      this.attachmentPickerOpen = false;
+    }
   }
 
   /** 图片要发给云模型识别，服务端要求这份草稿已有同意；取消就不上传。 */

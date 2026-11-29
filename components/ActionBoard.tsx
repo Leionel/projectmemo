@@ -9,7 +9,7 @@ import { projectHref } from "@/lib/projectNavigation";
 import { ActionFeasibilityPanel } from "@/components/ActionFeasibilityPanel";
 import { ActionReminderPanel } from "@/components/ActionReminderPanel";
 import type { ActionItemData } from "@/lib/types";
-import { actionStatusLabels } from "@/lib/types";
+import { actionStatusLabels, isOpenAction } from "@/lib/types";
 import { emitWorkspaceChange, subscribeWorkspaceChange } from "@/lib/client/workspaceEvents";
 import { getDeviceKey } from "@/lib/client/deviceKey";
 import { endOfShanghaiDay, shanghaiDay } from "@/lib/time/shanghai";
@@ -90,12 +90,12 @@ export function ActionBoard({ projectId, initialActions, reminderEnabled = false
   }, [actions]);
   const projectActions = actions.filter((item) => !item.isSimulated);
   const simulatedActions = actions.filter((item) => item.isSimulated);
-  const activeCount = projectActions.filter((item) => item.status === "TODO" || item.status === "DOING").length;
+  const activeCount = projectActions.filter(isOpenAction).length;
   const completedCount = projectActions.filter((item) => item.status === "DONE").length;
   // 待处理视图下列出最近 3 项已完成：结果回执与复盘卡就近可查，不需要切到“已完成”。
   const recentDone = projectActions.filter(item => item.status === "DONE").sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? "")).slice(0, 3);
   const visibleActions = sortActions(projectActions.filter((item) => {
-    if (view === "active") return item.status === "TODO" || item.status === "DOING";
+    if (view === "active") return isOpenAction(item);
     if (view === "completed") return item.status === "DONE";
     return true;
   }), sortMode, now);
@@ -304,7 +304,7 @@ function ActionCard(props: ActionCardProps) {
   return <article id={`action-${action.id}`} tabIndex={-1} className={"rounded-xl border p-4 sm:p-5 shadow-xs transition hover:shadow-sm " + (completed ? "border-[var(--teal)]/30 bg-[var(--teal-pale)]" : cancelled ? "border-[var(--rule)] bg-[var(--paper-strong)] opacity-75" : overdue ? "border-[var(--brick)]/35 bg-[var(--brick-pale)]/35" : "border-[var(--rule)] bg-[var(--card-bg)]")}>
     <div className="flex items-start gap-3.5"><span className="mt-1 hidden text-[var(--teal-strong)] sm:block">{completed ? <Check size={18} /> : <Circle size={18} />}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className={"text-base font-bold text-[var(--navy)] " + (completed ? "line-through opacity-70" : "")}>{action.title}</h3><span className="text-xs font-bold text-[var(--muted)]">{actionStatusLabels[action.status]}</span></div>{action.description && <p className="mt-1.5 text-sm leading-6 text-[var(--ink-soft)]">{action.description}</p>}<div className="mt-2.5 flex flex-wrap gap-2 text-xs font-bold text-[var(--muted)]"><span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--rule)] bg-[var(--card-bg)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-soft)]"><Star size={13} className="text-[var(--amber)]" />优先级 {action.priority}/5</span>{due && <span className={"inline-flex items-center gap-1.5 rounded-lg border border-[var(--rule)] bg-[var(--card-bg)] px-2.5 py-1 text-xs font-semibold " + (overdue ? "text-[var(--brick)] border-[var(--brick)]/30" : "text-[var(--ink-soft)]")}><CalendarDays size={13} />{due.toLocaleDateString("zh-CN")} {overdue ? "已逾期" : "截止"}</span>}</div>{action.resultText && <p className="mt-2.5 rounded-lg bg-[var(--card-bg)] p-3 text-xs leading-6 text-[var(--ink-soft)] border border-[var(--rule)]"><span className="font-bold text-[var(--navy)]">回执：</span>{action.resultText}</p>}
       {!completed && !cancelled && editFor !== action.id && <div className="mt-3.5 space-y-1">
-        {action.status === "TODO"
+        {(action.status === "TODO" || action.status === "BLOCKED")
           ? <button type="button" onClick={() => void props.onPatch(action, { status: "DOING" }, "行动已开始。")} disabled={Boolean(busy)} className="focus-ring inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--teal)] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[var(--teal-strong)] disabled:opacity-60"><Play size={14} />开始行动</button>
           : <button type="button" onClick={() => props.onOpenResult(action)} disabled={Boolean(busy)} className="focus-ring inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--teal)] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-[var(--teal-strong)] disabled:opacity-60"><Check size={14} />完成并写回执</button>}
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="行动其他操作">
@@ -315,7 +315,7 @@ function ActionCard(props: ActionCardProps) {
           <summary aria-label="更多行动操作" title="更多行动操作" className="focus-ring flex min-h-11 w-11 cursor-pointer list-none items-center justify-center rounded-md text-[var(--ink-soft)] hover:bg-[var(--paper)]"><MoreHorizontal size={16} aria-hidden="true" /></summary>
           <div className="absolute right-0 z-20 mt-1 w-52 rounded-lg border border-[var(--rule)] bg-[var(--card-bg)] p-1.5 shadow-[var(--shadow-md)]">
             <MenuButton icon={<SlidersHorizontal size={14} />} label="看看能否安排" expanded={feasibilityFor === action.id} onClick={() => { closeActionMenu(action.id); props.onToggleFeasibility(action.id); }} />
-            {action.status === "DOING" && <MenuButton icon={<Pause size={14} />} label="退回待处理" onClick={() => { closeActionMenu(action.id); void props.onPatch(action, { status: "TODO" }, "行动已退回待处理。"); }} />}
+            {(action.status === "DOING" || action.status === "BLOCKED") && <MenuButton icon={<Pause size={14} />} label="退回待处理" onClick={() => { closeActionMenu(action.id); void props.onPatch(action, { status: "TODO" }, "行动已退回待处理。"); }} />}
           </div>
         </details>
         </div>

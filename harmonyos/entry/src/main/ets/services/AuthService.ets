@@ -18,6 +18,7 @@ class FeedbackInput {
 
 /** 今日云端额度与全局熔断状态。 */
 export class AccountQuota {
+  accountLimitApplies: boolean = true;
   day: string = '';
   dailyUsed: number = 0;
   dailyLimit: number = 0;

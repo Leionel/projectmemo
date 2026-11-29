@@ -54,18 +54,18 @@ export async function reserveIntakeCloudCall(billing: IntakeBilling): Promise<vo
     const dispatches = Array.isArray(processing.dispatches) ? processing.dispatches as Array<Record<string, unknown>> : [];
     if (dispatches.some(d => d.requestHash === billing.requestHash))
       throw new AppError("CALL_ALREADY_RESERVED", "原理解请求已发出，请读取原回执", 409);
+    const day = shanghaiDay();
     const account = await tx.accountSecurity.findUnique({ where: { userId: billing.userId } });
     if (account) {
       if (!account.emailVerifiedAt || account.dailyCloudLimit <= 0)
         throw new AppError("CLOUD_ACCESS_DISABLED", "当前账号未开通云模型额度，可先保存材料", 403);
-      const day = shanghaiDay();
       await tx.accountCloudUsage.upsert({ where: { userId_day: { userId: billing.userId, day } }, create: { userId: billing.userId, day, used: 0 }, update: {} });
-      await reserveGlobalCloudCall(tx, day);
       const consumed = await tx.accountCloudUsage.updateMany({
         where: { userId: billing.userId, day, used: { lt: account.dailyCloudLimit } }, data: { used: { increment: 1 } },
       });
       if (!consumed.count) throw new AppError("CLOUD_QUOTA_EXHAUSTED", "今日云模型调用额度已用完", 429);
     }
+    await reserveGlobalCloudCall(tx, day);
     await tx.projectIntakeDraft.update({ where: { id: draft.id }, data: { processingJson: json({ ...processing,
       cloudState: "DISPATCH_COMMITTED", provider: billing.provider ?? null, revision: billing.revision,
       dispatches: [...dispatches, { requestHash: billing.requestHash, revision: billing.revision, provider: billing.provider ?? null,
@@ -102,15 +102,15 @@ export async function reserveReviewCloudCall(billing: ReviewBilling): Promise<vo
     if (await tx.goalQuestionPreference.findFirst({ where: { missionId: proposal.missionId, userId: billing.userId, questionId: "*", mode: "STOP" } })) throw new AppError("REVIEW_STOPPED", "该主题已停止", 409);
     const state = (proposal.reviewStateJson ?? {}) as { accountReserved?: boolean };
     if (state.accountReserved) throw new AppError("CALL_ALREADY_RESERVED", "原复核请求已发出，请读取原状态", 409);
+    const day = shanghaiDay();
     const account = await tx.accountSecurity.findUnique({ where: { userId: billing.userId } });
     if (account) {
       if (!account.emailVerifiedAt || account.dailyCloudLimit <= 0) throw new AppError("CLOUD_ACCESS_DISABLED", "当前账号未开通云模型额度", 403);
-      const day = shanghaiDay();
       await tx.accountCloudUsage.upsert({ where: { userId_day: { userId: billing.userId, day } }, create: { userId: billing.userId, day, used: 0 }, update: {} });
-      await reserveGlobalCloudCall(tx, day);
       const consumed = await tx.accountCloudUsage.updateMany({ where: { userId: billing.userId, day, used: { lt: account.dailyCloudLimit } }, data: { used: { increment: 1 } } });
       if (!consumed.count) throw new AppError("CLOUD_QUOTA_EXHAUSTED", "今日云模型调用额度已用完", 429);
     }
+    await reserveGlobalCloudCall(tx, day);
     await tx.decisionScenarioProposal.update({ where: { id: proposal.id }, data: { reviewStateJson: json({ ...state, accountReserved: true }) } });
   });
 }
@@ -148,20 +148,20 @@ export async function reserveWorkspaceCloudCall(billing: WorkspaceBilling): Prom
     const reserved = reserveTurnTokens(turn.reservationJson, billing.purpose, billing.inputTokens ?? 12000, billing.outputTokens ?? stageOutputLimit(billing.purpose), adaptive);
     Object.assign(reserved[reserved.length - 1], { provider: billing.provider, promptId: billing.promptId,
       promptVersion: billing.promptVersion, outputSchemaVersion: billing.outputSchemaVersion, requestHash: billing.requestHash, dispatchState: "RESERVED" });
+    const day = shanghaiDay();
     const account = await tx.accountSecurity.findUnique({ where: { userId: billing.userId } });
     if (account) {
       if (!account.emailVerifiedAt || account.dailyCloudLimit <= 0)
         throw new AppError("CLOUD_ACCESS_DISABLED", "当前账号未开通云模型额度", 403);
-      const day = shanghaiDay();
       await tx.accountCloudUsage.upsert({ where: { userId_day: { userId: billing.userId, day } },
         create: { userId: billing.userId, day, used: 0 }, update: {} });
-      await reserveGlobalCloudCall(tx, day);
       const consumed = await tx.accountCloudUsage.updateMany({
         where: { userId: billing.userId, day, used: { lt: account.dailyCloudLimit } },
         data: { used: { increment: 1 } },
       });
       if (!consumed.count) throw new AppError("CLOUD_QUOTA_EXHAUSTED", "今日云模型调用额度已用完", 429);
     }
+    await reserveGlobalCloudCall(tx, day);
     await tx.conversationTurn.update({ where: { id: turn.id }, data: {
       callCount: { increment: 1 }, reservationJson: json(reserved),
     } });
@@ -248,9 +248,6 @@ export async function reserveCloudCall(projectId?: string): Promise<void> {
   const accounts = owners.flatMap((owner) =>
     owner.user.security ? [owner.user.security] : [],
   );
-  if (!accounts.length) return;
-  // 一次云调用只占一个全局名额；账户配额仍按项目所有者逐个扣减。
-  await reserveGlobalCloudCall(tx, day);
     for (const account of accounts) {
       if (!account.emailVerifiedAt || account.dailyCloudLimit <= 0)
         throw new AppError(
@@ -278,6 +275,8 @@ export async function reserveCloudCall(projectId?: string): Promise<void> {
           429,
         );
     }
+    // 一个实际请求只占一个全局名额，旧账号也走这一步。
+    await reserveGlobalCloudCall(tx, day);
   });
 }
 

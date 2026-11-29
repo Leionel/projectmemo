@@ -1,3 +1,4 @@
+import promptAction from '@ohos.promptAction';
 import router from '@ohos.router';
 import { common } from '@kit.AbilityKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
@@ -93,7 +94,7 @@ struct OutcomeWorkbenchPage {
   onPageShow(): void { this.visible = true; this.fresh = false; this.read(); this.consumeShare(); }
   onPageHide(): void { this.visible = false; this.stop(); }
   aboutToDisappear(): void { this.visible = false; this.stop(); SessionStore.offSessionExpired(this.expired); }
-  private appActivityChanged(): void { if (this.appActive && this.visible) this.read(); else this.stop(); }
+  private appActivityChanged(): void { if (this.appActive && this.visible) { this.read(); this.consumeShare(); } else this.stop(); }
   private stop(): void { this.generation++; if (this.timer !== -1) clearTimeout(this.timer); this.timer = -1; }
   private current(generation: number, token: string): boolean { return this.visible && this.appActive && this.generation === generation && SessionStore.getToken() === token && SessionStore.isTokenValid(); }
   private newRequestId(): string { return `harmony-outcome-${Date.now()}-${Math.random().toString(36).slice(2)}`; }
@@ -215,7 +216,7 @@ struct OutcomeWorkbenchPage {
       if (!this.current(generation, token) || this.currentOutput()?.id !== output.id || from !== this.baselineRevision) return;
       if (!save || next.markdown !== this.delivery?.markdown) {
         this.delivery = next;
-        if (save) this.notice = '交付稿已更新，请先查看修改。';
+        if (save) this.notice = '交付稿有更新，请核对新版后再继续。';
         return;
       }
       const options = new picker.DocumentSaveOptions();
@@ -225,7 +226,7 @@ struct OutcomeWorkbenchPage {
           this.currentOutput()?.id !== output.id || from !== this.baselineRevision) return;
       const verified = await this.service.workbenchDelivery(this.missionId, output.id, output.revision, from);
       if (token !== SessionStore.getToken() || !SessionStore.isTokenValid()) return;
-      if (verified.markdown !== next.markdown) { this.delivery = verified; this.notice = '交付稿已更新，请先查看修改。'; return; }
+      if (verified.markdown !== next.markdown) { this.delivery = verified; this.notice = '交付稿有更新，请核对新版后再继续。'; return; }
       const file = fileIo.openSync(destinations[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
       try { fileIo.writeSync(file.fd, verified.markdown); } finally { fileIo.closeSync(file); }
       this.notice = '已保存交付稿。';
@@ -236,15 +237,27 @@ struct OutcomeWorkbenchPage {
 
   private shareArrived(): void { if (this.visible && this.appActive) this.consumeShare(); }
   private async shareDelivery(): Promise<void> {
-    if (this.delivery === null || this.shareBusy) return;
-    const markdown = this.delivery.markdown;
+    const output = this.currentOutput();
+    const reviewed = this.delivery;
+    if (output === undefined || reviewed === null || this.shareBusy || this.deliveryBusy) return;
+    const generation = this.generation;
+    const token = SessionStore.getToken();
+    const baseline = this.baselineRevision;
     const context = getContext(this) as common.UIAbilityContext;
     this.shareBusy = true;
     try {
-      const result = await this.systemShareService.shareMarkdownFile(context, `忆程交付稿-${this.missionId}.md`, markdown);
-      this.notice = result === 'SHARED' ? '已打开系统分享面板。' : '分享不可用，交付稿已复制到剪贴板。';
-    } catch (_e) {
-      this.notice = '分享不可用，交付稿已复制到剪贴板。';
+      const verified = await this.service.workbenchDelivery(this.missionId, output.id, output.revision, baseline);
+      if (!this.current(generation, token) || this.currentOutput()?.id !== output.id || this.baselineRevision !== baseline) return;
+      if (verified.markdown !== reviewed.markdown) {
+        this.delivery = verified;
+        this.notice = '交付稿有更新，请核对新版后再继续。';
+        return;
+      }
+      const result = await this.systemShareService.shareMarkdownFile(context, verified.filename, verified.markdown);
+      this.notice = result === 'SHARED' ? '已打开系统分享面板。' :
+        result === 'COPIED_FALLBACK' ? '交付稿已复制到剪贴板。' : '未能分享或复制交付稿。';
+    } catch (error) {
+      if (this.current(generation, token)) this.fail(error);
     } finally {
       this.shareBusy = false;
     }
@@ -254,18 +267,20 @@ struct OutcomeWorkbenchPage {
     if (this.shareConsumed >= this.shareSeq) return;
     const uri = AppStorage.get<string>('pendingShareUri') ?? '';
     const name = AppStorage.get<string>('pendingShareName') ?? '分享的材料';
+    const mime = AppStorage.get<string>('pendingShareMime') ?? '';
     if (uri === '') return;
     this.shareConsumed = this.shareSeq;
     AppStorage.setOrCreate<string>('pendingShareUri', '');
     AppStorage.setOrCreate<string>('pendingShareName', '');
-    this.loadNativeFile(uri, name);
+    AppStorage.setOrCreate<string>('pendingShareMime', '');
+    this.loadNativeFile(uri, name, mime);
   }
   private async pickNativeMaterial(): Promise<void> {
     if (this.busy || this.nativeBusy) return;
     try {
       const options = new picker.DocumentSelectOptions();
       options.maxSelectNumber = 1;
-      options.fileSuffixFilters = ['TXT|.txt', 'Markdown|.md', 'CSV|.csv', 'Word|.docx', 'Excel|.xlsx', 'PDF|.pdf', '图片|.png,.jpg,.jpeg,.webp'];
+      options.fileSuffixFilters = ['TXT|.txt', 'Markdown|.md', 'CSV|.csv', 'Word|.docx', 'Excel|.xlsx', 'PDF|.pdf', '图片|.png,.jpg,.jpeg,.webp,.gif,.bmp'];
       const uris = await new picker.DocumentViewPicker().select(options);
       if (uris.length === 0) return;
       this.loadNativeFile(uris[0], '');
@@ -273,7 +288,7 @@ struct OutcomeWorkbenchPage {
       this.error = '无法打开文件选择器，请改为粘贴文本或重新进入';
     }
   }
-  private async loadNativeFile(uri: string, suppliedName: string): Promise<void> {
+  private async loadNativeFile(uri: string, suppliedName: string, mime: string = ''): Promise<void> {
     if (this.busy || this.nativeBusy || this.missionId === '') return;
     this.nativeBusy = true; this.error = ''; this.notice = '';
     const generation = this.generation, token = SessionStore.getToken();
@@ -282,18 +297,25 @@ struct OutcomeWorkbenchPage {
     let name = suppliedName;
     try {
       if (name === '') { const parts = uri.split('?')[0].split('/'); name = decodeURIComponent(parts[parts.length - 1] ?? '材料'); }
-      const format = nativeMaterialFormat(name);
+      const format = nativeMaterialFormat(name, mime);
       if (format === 'UNSUPPORTED') throw new ApiError('MATERIAL_FORMAT', '请选择 TXT、Markdown、CSV、DOCX、XLSX、PDF 或常见图片文件');
       if (format === 'PDF' || format === 'IMAGE') {
-        // 二进制原件只作为项目附件保留，不进入文本解析或模型通道。
+        try {
+          const choice = await promptAction.showDialog({
+            title: '保存到「' + this.view.projectTitle + '」？',
+            message: name + '\n将上传原件，可在项目资料中查看。',
+            buttons: [{ text: '取消', color: '#666666' }, { text: '上传原件', color: '#0A7EA4' }]
+          });
+          if (choice.index !== 1 || !this.current(generation, token)) return;
+        } catch (_cancelled) { return; }
         let bytes = -1;
         try { bytes = fileIo.statSync(uri).size; } catch (_e) { bytes = -1; }
         if (bytes === 0) throw new ApiError('MATERIAL_SIZE_LIMIT', '文件为空，请重新选择');
         if (bytes > nativeMaterialLimit(format)) throw new ApiError('MATERIAL_SIZE_LIMIT', format === 'PDF' ? 'PDF 文件需在 20MB 以内' : '图片需在 10MB 以内');
         localPath = copyPickedFile(context.cacheDir, uri, nativeMaterialLimit(format));
-        const uploaded = await this.attachmentService.upload(this.projectId, localPath, name, nativeMaterialMime(format));
+        const uploaded = await this.attachmentService.upload(this.projectId, localPath, name, nativeMaterialMime(format), true);
         if (!this.current(generation, token)) return;
-        this.notice = uploaded.isDuplicate ? '这份附件已在项目中保留，未重复上传。' : '已作为项目附件保存，可在项目材料中查看原件。';
+        this.notice = uploaded.isDuplicate ? '项目资料中已有这份原件。' : '原件已上传，可在项目资料中查看。';
         return;
       }
       localPath = copyPickedFile(context.cacheDir, uri, nativeMaterialLimit(format));
@@ -621,7 +643,7 @@ struct OutcomeWorkbenchPage {
               }
             } else {
               PMButton({ label: this.nativeBusy ? '正在解析…' : '从手机补材料', secondary: true, disabled: this.busy || this.nativeBusy, onAction: (): void => { this.pickNativeMaterial(); } })
-              Text('支持 TXT、Markdown、普通 CSV、DOCX 和 XLSX。确认后加入原委托。').fontSize(12).fontColor(PMColors.INK_TERTIARY)
+              Text('先预览文本和表格，再加入委托。PDF 和图片可上传到项目资料。').fontSize(12).fontColor(PMColors.INK_TERTIARY)
             }
             Text('补充反馈').fontSize(18).fontWeight(FontWeight.Medium)
             TextArea({ text: this.material, placeholder: '记录待核对的反馈，原委托继续处理' }).height(110).maxLength(20000).enabled(!this.busy && !this.materialPending).onChange((text: string) => { this.material = text; })

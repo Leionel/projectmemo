@@ -2,7 +2,7 @@ import type { Prisma } from "@/lib/generated/prisma/client";
 import { AppError } from "@/lib/api";
 
 const DEFAULT_GLOBAL_DAILY_CLOUD_LIMIT = 5000;
-const EXHAUSTED_MESSAGE = "今日云端总算力已触发保护上限，已切换至本地规则模式";
+const EXHAUSTED_MESSAGE = "云模型暂不可用。你仍可记录和查看项目资料。";
 
 /** 网关级每日云调用上限：未配置或非法值回退到安全默认值，0 表示当日全部熔断。 */
 export function getGlobalDailyCloudLimit(): number {

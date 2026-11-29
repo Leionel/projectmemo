@@ -49,6 +49,7 @@ struct FocusConversation {
   @State private attachBusy: boolean = false;
   private attachmentService: ConversationAttachmentService = new ConversationAttachmentService();
   private projectAttachmentService: AttachmentService = new AttachmentService();
+  @StorageProp('missionAppActive') @Watch('onVoiceAppActivity') private voiceAppActive: boolean = true;
   private voiceService: VoiceInputService = new VoiceInputService();
   @State private voiceState: VoiceInputState = 'IDLE';
   @State private busy: boolean = false;
@@ -123,7 +124,7 @@ struct FocusConversation {
     }
     if (this.view.id !== '' && !this.busy) { this.refresh(); }
   }
-  onPageHide(): void { this.restoreKeyboardMode(); this.pageVisible = false; this.saveComposer(); ConversationDraftStore.flush(); }
+  onPageHide(): void { void this.voiceService.dispose(); this.restoreKeyboardMode(); this.pageVisible = false; this.saveComposer(); ConversationDraftStore.flush(); }
   private restoreKeyboardMode(): void {
     if (!this.keyboardModeApplied) { return; }
     this.getUIContext().setKeyboardAvoidMode(this.previousKeyboardMode);
@@ -388,6 +389,10 @@ struct FocusConversation {
   private hasPresentation(message: ConversationMessage): boolean { return supportsAgentPresentation(message.presentation); }
   private saveComposer(): void { if (this.view.id === '') { return; } const draft = new ConversationDraft(); draft.answer = this.text; ConversationDraftStore.save(this.view.id + ':composer', draft); }
   private restoreComposer(): void { this.text = ConversationDraftStore.read(this.view.id + ':composer').answer; }
+  private onVoiceAppActivity(): void {
+    if (!this.voiceAppActive) void this.voiceService.dispose();
+  }
+
   private voiceButtonText(): string {
     if (this.voiceState === 'LISTENING') return '停止';
     if (this.voiceState === 'REQUESTING_PERMISSION') return '权限…';
@@ -403,7 +408,8 @@ struct FocusConversation {
     if (this.voiceState !== 'IDLE' || this.busy) return;
     await this.voiceService.start(getContext(this) as common.UIAbilityContext, {
       onState: (state: VoiceInputState): void => { this.voiceState = state; },
-      onTranscript: (text: string, _isFinal: boolean): void => {
+      onTranscript: (text: string, isFinal: boolean): void => {
+        if (!isFinal) return;
         this.text = mergeVoiceTranscript(this.text, text);
         this.saveComposer();
       },

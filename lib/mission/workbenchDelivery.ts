@@ -1,3 +1,4 @@
+import { applyExplicitAiLabel, buildAigcMetadata } from "@/lib/compliance/aiContentLabel";
 import { AppError } from "@/lib/api";
 import { evidenceTime, sourceDisplayName } from "@/lib/client/sourceDisplay";
 import { blockSources, workbenchChangeLabels, workbenchChanges, workbenchReferenceChanges } from "./workbenchComparison";
@@ -46,5 +47,9 @@ export async function readWorkbenchDelivery(userId: string, missionId: string, o
     "## 待确认项\n\n" + (unknowns.length ? unknowns.map(item => "- " + markdownText(item)).join("\n") : "此版本没有另外登记的待确认项。"),
     "## 引用资料\n\n" + (sourceLines.length ? sourceLines.join("\n") : "此版本没有可读的引用资料。"),
   ].join("\n\n") + "\n";
-  return { revision, filename: "忆程成果-第" + revision + "版.md", markdown };
+  return {
+    revision,
+    filename: "忆程成果-第" + revision + "版.md",
+    markdown: applyExplicitAiLabel(markdown, buildAigcMetadata(output.id, output.createdAt)),
+  };
 }

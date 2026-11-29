@@ -24,11 +24,15 @@ export function focusDeadlineConflict(item: FocusEntry, asOf: number): boolean {
   return deadlineReminderConflict(item.title, item.detail, item.projectDeadline ?? '', asOf);
 }
 
+export function isOpenActionStatus(status: string, isSimulated: boolean): boolean {
+  return !isSimulated && (status === 'TODO' || status === 'DOING' || status === 'BLOCKED');
+}
+
 /** 未完成行动计数口径：排除 DONE / CANCELLED（阻塞与进行中都算未完成），跨页复用同一规则。 */
 export function focusUnfinishedActionCount(statuses: string[]): number {
   let count = 0;
   for (let i = 0; i < statuses.length; i++) {
-    if (statuses[i] !== 'DONE' && statuses[i] !== 'CANCELLED') count += 1;
+    if (isOpenActionStatus(statuses[i], false)) count += 1;
   }
   return count;
 }
@@ -48,6 +52,7 @@ export function focusStatusLabel(status: string): string {
     if (status === 'READY') return '等待执行';
     if (status === 'DOING') return '进行中';
     if (status === 'TODO') return '待开始';
+    if (status === 'BLOCKED') return '受阻';
     return '有效提醒';
   }
 

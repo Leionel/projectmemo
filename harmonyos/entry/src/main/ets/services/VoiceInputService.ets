@@ -31,13 +31,13 @@ class VoiceRecognitionListener implements speechRecognizer.RecognitionListener {
   onEvent(sessionId: string, eventCode: number, eventMessage: string): void {
   }
   onResult(sessionId: string, result: speechRecognizer.SpeechRecognitionResult): void {
-    this.owner.handleTranscript(result.result, result.isFinal);
+    this.owner.handleTranscript(sessionId, result.result, result.isFinal);
   }
   onComplete(sessionId: string, eventMessage: string): void {
-    this.owner.handleCompleted();
+    this.owner.handleCompleted(sessionId);
   }
   onError(sessionId: string, errorCode: number, errorMessage: string): void {
-    this.owner.handleEngineError(errorCode);
+    this.owner.handleEngineError(sessionId, errorCode);
   }
 }
 
@@ -54,6 +54,7 @@ export class VoiceInputService {
   private callbacks: VoiceInputCallbacks | undefined = undefined;
   private pendingAudio: Uint8Array = new Uint8Array(0);
   private stopTimer: number = -1;
+  private generation: number = 0;
 
   getState(): VoiceInputState {
     return this.state;
@@ -66,33 +67,51 @@ export class VoiceInputService {
 
   async start(context: common.UIAbilityContext, callbacks: VoiceInputCallbacks): Promise<void> {
     if (this.state !== 'IDLE') return;
+    const generation = ++this.generation;
     this.callbacks = callbacks;
     this.setState('REQUESTING_PERMISSION');
     try {
-      if (!(await this.requestMicrophone(context))) {
+      const permitted = await this.requestMicrophone(context);
+      if (generation !== this.generation) return;
+      if (!permitted) {
         this.setState('IDLE');
         callbacks.onError(voiceErrorMessage(201));
         return;
       }
-      this.engine = await speechRecognizer.createEngine({
+      const engine = await speechRecognizer.createEngine({
         language: 'zh-CN',
         online: 1,
         extraParams: { locate: 'CN', recognizerMode: 'short' }
       });
+      if (generation !== this.generation) {
+        try { engine.shutdown(); } catch (_error) {}
+        return;
+      }
+      this.engine = engine;
       this.recognizerListener = new VoiceRecognitionListener(this);
       this.engine.setListener(this.recognizerListener);
-      this.capturer = await this.createCapturer();
+      const capturer = await this.createCapturer();
+      if (generation !== this.generation) {
+        await this.releaseCapturer(capturer);
+        return;
+      }
+      this.capturer = capturer;
       this.sessionId = util.generateRandomUUID();
       this.engine.startListening({
         sessionId: this.sessionId,
         audioInfo: { audioType: 'pcm', sampleRate: 16000, soundChannel: 1, sampleBit: 16 }
       });
-      this.capturer.on('readData', (buffer: ArrayBuffer) => {
-        this.writeAudio(buffer);
+      capturer.on('readData', (buffer: ArrayBuffer) => {
+        if (generation === this.generation) this.writeAudio(buffer);
       });
-      await this.capturer.start();
+      await capturer.start();
+      if (generation !== this.generation) {
+        await this.releaseCapturer(capturer);
+        return;
+      }
       this.setState('LISTENING');
     } catch (err) {
+      if (generation !== this.generation) return;
       hilog.error(DOMAIN, TAG, 'Failed to start voice input: %{public}s', JSON.stringify(err));
       const failure = err as BusinessError;
       const code = typeof failure.code === 'number' ? failure.code : 0;
@@ -104,23 +123,29 @@ export class VoiceInputService {
   async stop(): Promise<void> {
     if (this.state !== 'LISTENING') return;
     this.setState('STOPPING');
+    const sessionId = this.sessionId;
     this.stopTimer = setTimeout(() => {
       this.stopTimer = -1;
-      this.handleCompleted();
+      this.handleCompleted(sessionId);
     }, STOP_FALLBACK_MS);
     try {
       if (this.capturer !== undefined) await this.capturer.stop();
     } catch (_e) {
     }
     try {
-      if (this.engine !== undefined && this.sessionId !== '') this.engine.finish(this.sessionId);
+      if (this.engine !== undefined && this.sessionId === sessionId) this.engine.finish(sessionId);
     } catch (_e) {
-      this.handleCompleted();
+      this.handleCompleted(sessionId);
     }
   }
 
   /** 组件销毁或离开页面时强制释放麦克风与引擎。 */
   async dispose(): Promise<void> {
+    if (this.state === 'STOPPING' && this.callbacks === undefined) return;
+    ++this.generation;
+    const callbacks = this.callbacks;
+    this.callbacks = undefined;
+    this.state = 'STOPPING';
     if (this.stopTimer !== -1) {
       clearTimeout(this.stopTimer);
       this.stopTimer = -1;
@@ -133,33 +158,30 @@ export class VoiceInputService {
       }
     }
     await this.shutdown();
-    this.callbacks = undefined;
     this.state = 'IDLE';
+    if (callbacks !== undefined) callbacks.onState('IDLE');
   }
 
-  handleTranscript(text: string, isFinal: boolean): void {
-    if (this.callbacks === undefined || text.trim() === '') return;
+  handleTranscript(sessionId: string, text: string, isFinal: boolean): void {
+    if (sessionId !== this.sessionId || this.callbacks === undefined || text.trim() === '') return;
     this.callbacks.onTranscript(text, isFinal);
   }
 
-  handleCompleted(): void {
-    if (this.stopTimer !== -1) {
-      clearTimeout(this.stopTimer);
-      this.stopTimer = -1;
-    }
-    void this.shutdown();
-    this.setState('IDLE');
+  handleCompleted(sessionId: string): void {
+    if (sessionId !== this.sessionId || sessionId === '') return;
+    void this.dispose();
   }
 
-  handleEngineError(code: number): void {
+  handleEngineError(sessionId: string, code: number): void {
+    if (sessionId !== this.sessionId || sessionId === '') return;
     const callbacks = this.callbacks;
-    if (this.stopTimer !== -1) {
-      clearTimeout(this.stopTimer);
-      this.stopTimer = -1;
-    }
-    void this.shutdown();
-    this.setState('IDLE');
+    void this.dispose();
     if (callbacks !== undefined) callbacks.onError(voiceErrorMessage(code));
+  }
+
+  private async releaseCapturer(capturer: audio.AudioCapturer): Promise<void> {
+    try { await capturer.stop(); } catch (_error) {}
+    try { await capturer.release(); } catch (_error) {}
   }
 
   private async shutdown(): Promise<void> {
@@ -170,12 +192,7 @@ export class VoiceInputService {
     this.recognizerListener = undefined;
     this.sessionId = '';
     this.pendingAudio = new Uint8Array(0);
-    if (capturer !== undefined) {
-      try {
-        await capturer.release();
-      } catch (_e) {
-      }
-    }
+    if (capturer !== undefined) await this.releaseCapturer(capturer);
     if (engine !== undefined) {
       try {
         engine.shutdown();

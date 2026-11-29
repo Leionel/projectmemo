@@ -203,7 +203,7 @@ export struct CategoryBadge {
       case 'RESEARCH':
         return '科研训练';
       case 'ACADEMIC':
-        return '学术备赛';
+        return '竞赛项目';
       default:
         return this.category !== '' ? this.category : '项目';
     }

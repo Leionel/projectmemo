@@ -36,12 +36,17 @@ export struct QuickCaptureSheet {
   private projectService: ProjectService = new ProjectService();
   private voiceService: VoiceInputService = new VoiceInputService();
   private scanService: ScanInputService = new ScanInputService();
+  @StorageProp('missionAppActive') @Watch('onVoiceAppActivity') private voiceAppActive: boolean = true;
   @State private voiceState: VoiceInputState = 'IDLE';
   @State private voiceError: string = '';
   @State private scanning: boolean = false;
 
   aboutToAppear(): void { this.loadProjects(); }
   aboutToDisappear(): void { void this.voiceService.dispose(); }
+
+  private onVoiceAppActivity(): void {
+    if (!this.voiceAppActive) void this.voiceService.dispose();
+  }
 
   private voiceButtonText(): string {
     if (this.voiceState === 'LISTENING') return '停止聆听';
@@ -59,7 +64,8 @@ export struct QuickCaptureSheet {
     this.voiceError = '';
     await this.voiceService.start(getContext(this) as common.UIAbilityContext, {
       onState: (state: VoiceInputState): void => { this.voiceState = state; },
-      onTranscript: (text: string, _isFinal: boolean): void => {
+      onTranscript: (text: string, isFinal: boolean): void => {
+        if (!isFinal) return;
         this.text = mergeVoiceTranscript(this.text, text);
         this.resetRequest();
       },

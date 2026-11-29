@@ -54,27 +54,31 @@ export function buildAigcMetadata(produceId: string, generatedAt: Date | string)
   };
 }
 
-function hasAiLabel(markdown: string): boolean {
-  return markdown.includes(AI_EXPLICIT_NOTICE) && /^---\n[\s\S]*?aigc_label:/.test(markdown);
+function splitMarkdown(markdown: string) {
+  const normalized = markdown.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").trim();
+  const frontMatter = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(normalized);
+  const fields = frontMatter?.[1].split("\n").filter(line =>
+    !/^["']?aigc_(?:label|producer|produce_id|generated_at)["']?\s*:/.test(line.trimStart()),
+  ) ?? [];
+  let body = normalized.slice(frontMatter?.[0].length ?? 0).trimStart();
+  while (body === AI_EXPLICIT_NOTICE || body.startsWith(AI_EXPLICIT_NOTICE + "\n")) {
+    body = body.slice(AI_EXPLICIT_NOTICE.length).trimStart();
+  }
+  const originalMetadata = fields.length > 0 ? ["---", ...fields, "---", ""].join("\n") + "\n" : "";
+  return originalMetadata + body;
 }
 
-/** 在正文顶部注入 YAML Front-Matter 隐式标识与中文显式提示；重复调用保持幂等。 */
 export function applyExplicitAiLabel(markdown: string, meta: AiContentMeta): string {
-  if (hasAiLabel(markdown)) return markdown;
-  const frontMatter = [
-    "---",
-    `aigc_label: "${meta.Label}"`,
-    `aigc_producer: "${meta.ContentProducer}"`,
-    `aigc_produce_id: "${meta.ProduceID}"`,
-    `aigc_generated_at: "${meta.GeneratedAt}"`,
-    "---",
-    "",
-  ].join("\n");
-  const body = markdown.replace(/\r\n/g, "\n").trimStart();
-  return `${frontMatter}\n${AI_EXPLICIT_NOTICE}\n\n${body}\n`;
+  const body = splitMarkdown(markdown);
+  const metadata = [
+    "aigc_label: " + JSON.stringify(meta.Label),
+    "aigc_producer: " + JSON.stringify(meta.ContentProducer),
+    "aigc_produce_id: " + JSON.stringify(meta.ProduceID),
+    "aigc_generated_at: " + JSON.stringify(meta.GeneratedAt),
+  ];
+  return ["---", ...metadata, "---", "", AI_EXPLICIT_NOTICE, "", body, ""].join("\n");
 }
 
-/** JSON 导出同样带 AIGC 隐式元数据；content 保留原始 Markdown 正文。 */
 export function buildAiExportJson(artifact: AiExportArtifact, meta: AiContentMeta): AiExportPayload {
   const createdAt = typeof artifact.createdAt === "string" ? artifact.createdAt : artifact.createdAt.toISOString();
   return {
@@ -82,7 +86,7 @@ export function buildAiExportJson(artifact: AiExportArtifact, meta: AiContentMet
     projectId: artifact.projectId,
     artifactType: artifact.artifactType,
     createdAt,
-    content: artifact.content,
+    content: applyExplicitAiLabel(artifact.content, meta),
     aigcMetadata: {
       Label: meta.Label,
       ContentProducer: meta.ContentProducer,

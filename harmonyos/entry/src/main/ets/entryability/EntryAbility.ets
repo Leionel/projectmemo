@@ -24,6 +24,7 @@ export default class EntryAbility extends UIAbility {
   private clearShareIntent(): void {
     AppStorage.setOrCreate<string>('pendingShareUri', '');
     AppStorage.setOrCreate<string>('pendingShareName', '');
+    AppStorage.setOrCreate<string>('pendingShareMime', '');
   }
 
   private captureShareRoute(want: Want, preserveExisting: boolean = false): void {
@@ -37,6 +38,7 @@ export default class EntryAbility extends UIAbility {
     // A share enters the same Mission-scoped preview as a file picker; ownership and scope are checked server-side.
     AppStorage.setOrCreate<string>('pendingShareUri', uri);
     AppStorage.setOrCreate<string>('pendingShareName', nativeFileDisplayName(uri, '分享的材料'));
+    AppStorage.setOrCreate<string>('pendingShareMime', want.type ?? '');
     const seq = (AppStorage.get<number>('pm.shareSeq') ?? 0) + 1;
     AppStorage.setOrCreate<number>('pm.shareSeq', seq);
   }

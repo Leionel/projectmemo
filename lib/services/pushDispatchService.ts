@@ -1,3 +1,4 @@
+import { AppError } from "@/lib/api";
 import { db } from "@/lib/db";
 
 const PUSH_PROVIDER = "huawei-push";
@@ -31,12 +32,21 @@ export function pushProviderConfigured(): boolean {
     && Boolean(process.env.HUAWEI_PUSH_APP_SECRET);
 }
 
-/** 登记设备推送令牌：同一 token 重复登记幂等更新归属用户与设备标识。 */
+/** 同一账户可刷新设备登记。跨账户绑定必须先由原账户释放。 */
 export async function registerPushToken(userId: string, input: PushTokenInput) {
-  return db.devicePushToken.upsert({
-    where: { pushToken: input.pushToken },
-    create: { userId, platform: input.platform, pushToken: input.pushToken, deviceKey: input.deviceKey ?? null },
-    update: { userId, platform: input.platform, deviceKey: input.deviceKey ?? null },
+  return db.$transaction(async (tx) => {
+    const previous = await tx.devicePushToken.findUnique({
+      where: { pushToken: input.pushToken },
+      select: { userId: true },
+    });
+    if (previous && previous.userId !== userId) {
+      throw new AppError("PUSH_TOKEN_ALREADY_BOUND", "此设备的推送令牌已绑定其他账号", 409);
+    }
+    return tx.devicePushToken.upsert({
+      where: { pushToken: input.pushToken },
+      create: { userId, platform: input.platform, pushToken: input.pushToken, deviceKey: input.deviceKey ?? null },
+      update: { platform: input.platform, deviceKey: input.deviceKey ?? null },
+    });
   });
 }
 

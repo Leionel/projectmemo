@@ -31,7 +31,8 @@ export function ArtifactGenerator({ projectId, initialArtifacts }: { projectId: 
   const [feedback, setFeedback] = useState("");
   const resultRef = useRef<HTMLElement>(null);
   const history = useMemo(() => artifacts.filter((item) => item.artifactType === type), [artifacts, type]);
-  const busy = loading || saving;
+  const [exporting, setExporting] = useState(false);
+  const busy = loading || saving || exporting;
 
   function selectType(nextType: ArtifactTypeValue) {
     if (busy || editing) return;
@@ -101,19 +102,33 @@ export function ArtifactGenerator({ projectId, initialArtifacts }: { projectId: 
     }
   }
 
-  async function copy() {
+  async function exportMarkdown(copy: boolean) {
     if (!current || busy || editing) return;
-    try { await navigator.clipboard.writeText(current.content); setFeedback("已复制到剪贴板"); }
-    catch { setError("浏览器未允许访问剪贴板，请使用下载或手动选择文本"); }
-  }
-
-  function download() {
-    if (!current || busy || editing) return;
-    const blob = new Blob([current.content], { type: "text/markdown;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url; link.download = `${artifactTypeLabels[current.artifactType as ArtifactTypeValue]}.md`; link.click();
-    URL.revokeObjectURL(url); setFeedback("Markdown 文件已导出");
+    const selected = current;
+    setExporting(true);
+    setError("");
+    setFeedback("");
+    try {
+      const response = await fetch("/api/projects/" + projectId + "/artifacts/" + selected.id + "/export");
+      if (!response.ok) throw new Error("成果导出暂不可用，请稍后重试");
+      const markdown = await response.text();
+      if (copy) {
+        await navigator.clipboard.writeText(markdown);
+        setFeedback("已复制到剪贴板");
+        return;
+      }
+      const url = URL.createObjectURL(new Blob([markdown], { type: "text/markdown;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = artifactTypeLabels[selected.artifactType as ArtifactTypeValue] + ".md";
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setFeedback("已发起 Markdown 下载");
+    } catch (reason) {
+      setError(reason instanceof Error && reason.name === "Error" ? reason.message : "未能导出成果，请重试");
+    } finally {
+      setExporting(false);
+    }
   }
 
   return <div className="mt-9 grid min-w-0 items-start gap-6 lg:grid-cols-[268px_minmax(0,1fr)]">
@@ -135,8 +150,8 @@ export function ArtifactGenerator({ projectId, initialArtifacts }: { projectId: 
               <button type="button" aria-pressed={viewMode === "source"} disabled={busy} onClick={() => editing ? setViewMode("source") : startEditing()} className={`focus-ring inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-black transition disabled:cursor-not-allowed disabled:opacity-60 ${viewMode === "source" ? "bg-[var(--navy)] text-white shadow-[var(--shadow-sm)]" : "text-[var(--muted)] hover:text-[var(--navy)]"}`}><Code2 size={15} />Markdown 编辑</button>
             </div>
             <button type="button" onClick={() => setAuditOpen((value) => !value)} disabled={busy || editing} aria-pressed={auditOpen} className="focus-ring editorial-button-secondary disabled:cursor-not-allowed disabled:opacity-60"><ScanSearch size={16} />证据透视</button>
-            <button onClick={copy} disabled={busy || editing} className="focus-ring editorial-button-secondary disabled:cursor-not-allowed disabled:opacity-60"><Clipboard size={16} />复制文本</button>
-            <button onClick={download} disabled={busy || editing} className="focus-ring editorial-button-secondary disabled:cursor-not-allowed disabled:opacity-60"><Download size={16} />导出 .md</button>
+            <button onClick={() => void exportMarkdown(true)} disabled={busy || editing} className="focus-ring editorial-button-secondary disabled:cursor-not-allowed disabled:opacity-60"><Clipboard size={16} />复制文本</button>
+            <button onClick={() => void exportMarkdown(false)} disabled={busy || editing} className="focus-ring editorial-button-secondary disabled:cursor-not-allowed disabled:opacity-60"><Download size={16} />导出 .md</button>
           </div>
         </div>
         {auditOpen && !editing && <ArtifactAuditPanel key={current.id} projectId={projectId} artifactId={current.id} onClose={() => setAuditOpen(false)} />}

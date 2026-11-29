@@ -6,12 +6,15 @@ export const NATIVE_DOCX_MAX_BYTES: number = 2 * 1024 * 1024;
 export const NATIVE_IMAGE_MAX_BYTES: number = 10 * 1024 * 1024;
 export const NATIVE_PDF_MAX_BYTES: number = 20 * 1024 * 1024;
 
-export function nativeMaterialFormat(fileName: string): NativeMaterialFormat {
+export function nativeMaterialFormat(fileName: string, mimeType: string = ''): NativeMaterialFormat {
   const name = fileName.trim().toLowerCase();
+  const mime = mimeType.toLowerCase().split(';')[0].trim();
+  if (mime === 'application/pdf') return 'PDF';
+  if (mime.startsWith('image/')) return 'IMAGE';
   if (name.endsWith('.docx')) return 'DOCX';
   if (name.endsWith('.xlsx')) return 'XLSX';
   if (name.endsWith('.pdf')) return 'PDF';
-  if (name.endsWith('.png') || name.endsWith('.jpg') || name.endsWith('.jpeg') || name.endsWith('.webp')) return 'IMAGE';
+  if (name.endsWith('.png') || name.endsWith('.jpg') || name.endsWith('.jpeg') || name.endsWith('.webp') || name.endsWith('.gif') || name.endsWith('.bmp')) return 'IMAGE';
   if (name.endsWith('.md') || name.endsWith('.markdown')) return 'MARKDOWN';
   if (name.endsWith('.csv')) return 'CSV';
   if (name.endsWith('.txt')) return 'TEXT';

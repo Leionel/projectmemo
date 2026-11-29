@@ -1,3 +1,4 @@
+import { isOpenActionStatus } from '../common/GlobalFocusPresentation';
 import { alertError } from '../common/ErrorAlert';
 import { ProjectImpactPanel } from '../components/ProjectImpactPanel';
 import { CopilotContinuationCard } from '../components/CopilotContinuationCard';
@@ -26,7 +27,7 @@ import { AgentMessage, AgentCitation, EvidenceClaim, ProjectEvidenceRef, ActionC
 import { Attachment } from '../models/Attachment';
 import { attachmentSize, attachmentStatus } from '../common/AttachmentPresentation';
 
-import { ProjectService } from '../services/ProjectService';
+import { ProjectService, SharePreviewAction, SharePreviewCard, ShareSnapshotPreview, ShareSnapshotResult } from '../services/ProjectService';
 import { SystemShareService } from '../services/SystemShareService';
 import { ScanInputService } from '../services/ScanInputService';
 import { Constants } from '../common/Constants';
@@ -306,6 +307,10 @@ struct ProjectHome {
   private systemShareService: SystemShareService = new SystemShareService();
   private scanInputService: ScanInputService = new ScanInputService();
   @State private shareSnapshotBusy: boolean = false;
+  @State private showShareSheet: boolean = false;
+  @State private sharePreview: ShareSnapshotPreview = new ShareSnapshotPreview();
+  @State private shareSnapshots: ShareSnapshotResult[] = [];
+  @State private shareError: string = '';
   @State private scanBusy: boolean = false;
   private interventionService: InterventionService = new InterventionService();
   private memoryService: MemoryService = new MemoryService();
@@ -590,6 +595,7 @@ struct ProjectHome {
   // 系统相机拍完写进应用缓存再上传，不申请相机权限；上传结束即删除缓存副本。
   private async takeAndUploadPhoto(): Promise<void> {
     if (this.isUploadingAttachment) return;
+    this.isUploadingAttachment = true;
     const context = getContext(this) as common.UIAbilityContext;
     const localPath = `${context.cacheDir}/camera-${Date.now()}.jpg`;
     try {
@@ -610,11 +616,13 @@ struct ProjectHome {
       this.attachmentFeedback = '相机不可用，可以改从相册选图片';
     } finally {
       try { fileIo.unlinkSync(localPath); } catch (_) {}
+      this.isUploadingAttachment = false;
     }
   }
 
   private async pickAndUploadImage(): Promise<void> {
     if (this.isUploadingAttachment) return;
+    this.isUploadingAttachment = true;
     try {
       const options = new photoAccessHelper.PhotoSelectOptions();
       options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
@@ -627,6 +635,8 @@ struct ProjectHome {
       }
     } catch (error) {
       this.attachmentFeedback = '未选择图片或图片选择器不可用';
+    } finally {
+      this.isUploadingAttachment = false;
     }
   }
 
@@ -641,9 +651,9 @@ struct ProjectHome {
     let choice = -1;
     try {
       choice = (await promptAction.showDialog({
-        title: '已端侧识别文字',
+        title: '已识别图片文字',
         message: `${preview}\n\n${buildOcrMetricsSummary(ocr.charCount, ocr.elapsedMs, ocr.originalBytes)}`,
-        buttons: [{ text: '上传原图', color: '#0A7EA4' }, { text: '仅存识别文本', color: '#0A7EA4' }]
+        buttons: [{ text: '上传原图', color: '#0A7EA4' }, { text: '只保存文字', color: '#0A7EA4' }]
       })).index;
     } catch (_e) {
       return false;
@@ -655,16 +665,16 @@ struct ProjectHome {
 
   private async saveOnDeviceOcrCapture(fileName: string, text: string): Promise<void> {
     const captureToken = SessionStore.getToken();
-    this.attachmentFeedback = '正在保存端侧识别文本…';
+    this.attachmentFeedback = '正在保存识别出的文字…';
     try {
       const saved = await this.memoryService.capture(this.projectId, formatOcrCaptureDraft(fileName, text), '端侧OCR', this.newCaptureRequestId());
       if (captureToken !== SessionStore.getToken()) return;
       if (this.materialOwnerId === SessionStore.getUser().id && saved.captureId !== '') this.materialSourceId = `capture:${saved.captureId}`;
-      this.attachmentFeedback = '已仅存端侧识别文本，原图未上传。';
-      promptAction.showToast({ message: '已保存端侧识别文字' });
+      this.attachmentFeedback = '文字已保存，原图未上传。';
+      promptAction.showToast({ message: '文字已保存' });
       await this.loadAllData();
     } catch (e) {
-      this.attachmentFeedback = e instanceof ApiError ? e.message : '端侧识别文本保存失败';
+      this.attachmentFeedback = e instanceof ApiError ? e.message : '文字保存失败，请重试';
     }
   }
 
@@ -2813,15 +2823,20 @@ struct ProjectHome {
     }
   }
 
-  private copyArtifactContent(): void {
-    if (this.currentArtifact === undefined || this.currentArtifact.content === '') {
-      return;
+  private async copyArtifactContent(): Promise<void> {
+    const artifact = this.currentArtifact;
+    if (artifact === undefined || artifact.content === '' || this.isExportingProvenance) return;
+    this.isExportingProvenance = true;
+    try {
+      const labeled = await this.artifactService.exportMarkdown(this.projectId, artifact.id);
+      if (this.currentArtifact?.id !== artifact.id) return;
+      await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, labeled));
+      promptAction.showToast({ message: '已复制正文' });
+    } catch (error) {
+      promptAction.showToast({ message: error instanceof ApiError ? error.message : '未能复制成果，请重试' });
+    } finally {
+      this.isExportingProvenance = false;
     }
-    const systemPasteboard = pasteboard.getSystemPasteboard();
-    const readableContent = TextFormatters.readableMarkdown(this.currentArtifact.content);
-    const pasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, readableContent);
-    systemPasteboard.setData(pasteData);
-    promptAction.showToast({ message: '已复制正文' });
   }
 
   private async copyArtifactWithProvenance(): Promise<void> {
@@ -2832,18 +2847,14 @@ struct ProjectHome {
       return;
     }
     this.isExportingProvenance = true;
+    const artifact = this.currentArtifact;
     try {
-      // 与证据透视镜同口径：导出前实时拉取审计结果，失败即报错，不退回全项目卡片凑数
-      const audit = await this.artifactService.audit(this.projectId, this.currentArtifact.id);
-      const fullDoc = ExportFormatter.formatWithProvenance(
-        this.project.title !== '' ? this.project.title : '项目档案',
-        this.selectedArtifactType,
-        this.currentArtifact.content,
-        audit
-      );
-      const systemPasteboard = pasteboard.getSystemPasteboard();
+      const labeled = await this.artifactService.exportMarkdown(this.projectId, artifact.id);
+      const audit = await this.artifactService.audit(this.projectId, artifact.id);
+      if (this.currentArtifact?.id !== artifact.id) return;
+      const fullDoc = labeled + '\n' + ExportFormatter.formatProvenanceAppendix(audit);
       const pasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, fullDoc);
-      systemPasteboard.setData(pasteData);
+      await pasteboard.getSystemPasteboard().setData(pasteData);
       promptAction.showToast({ message: '已复制带证据审计的全文' });
     } catch (e) {
       promptAction.showToast({ message: e instanceof ApiError ? e.message : '证据审计获取失败，未导出' });
@@ -2937,22 +2948,121 @@ struct ProjectHome {
     .constraintSize({ maxWidth: PMBreakpoint.barMaxWidth(this.widthBp) })
   }
 
-  /** 生成 7 天有效的 Web 只读进展页并交给系统分享；链接本身不含账号信息。 */
-  private async shareReadOnlyProgress(): Promise<void> {
+  private async openShareProgress(): Promise<void> {
+    this.showShareSheet = true;
+    this.sharePreview = new ShareSnapshotPreview();
+    this.shareSnapshots = [];
+    await this.loadShareProgress();
+  }
+
+  private async loadShareProgress(): Promise<void> {
     if (this.shareSnapshotBusy || this.projectId === '') return;
     this.shareSnapshotBusy = true;
+    this.shareError = '';
     try {
-      const snapshot = await this.projectService.createShareSnapshot(this.projectId);
-      const context = getContext(this) as common.UIAbilityContext;
-      const url = `${Constants.requireBaseUrl()}${snapshot.sharePath}`;
-      const result = await this.systemShareService.shareText(context, `${this.project.title} · 项目进展`,
-        `${this.project.title}\n${url}\n链接 7 天内有效，打开即可只读查看进展。`);
-      promptAction.showToast({ message: result === 'SHARED' ? '已打开系统分享面板' : '分享不可用，链接已复制到剪贴板' });
-    } catch (e) {
-      promptAction.showToast({ message: e instanceof ApiError ? e.message : '分享链接生成失败，请稍后重试' });
+      this.shareSnapshots = await this.projectService.listShareSnapshots(this.projectId);
+      this.sharePreview = await this.projectService.previewShareSnapshot(this.projectId);
+    } catch (error) {
+      this.shareError = error instanceof ApiError ? error.message : '分享预览加载失败，请重试';
     } finally {
       this.shareSnapshotBusy = false;
     }
+  }
+
+  private async publishShare(): Promise<void> {
+    if (this.shareSnapshotBusy || this.sharePreview.previewHash === '') return;
+    this.shareSnapshotBusy = true;
+    this.shareError = '';
+    try {
+      const title = this.sharePreview.content.project.title;
+      const published = await this.projectService.createShareSnapshot(this.projectId, this.sharePreview);
+      this.sharePreview = new ShareSnapshotPreview();
+      this.shareSnapshots = [published, ...this.shareSnapshots.filter(row => row.id !== published.id)];
+      await this.shareExistingProgress(published, title);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) this.sharePreview = new ShareSnapshotPreview();
+      this.shareError = error instanceof ApiError ? error.message : '分享链接生成失败，请稍后重试';
+    } finally {
+      this.shareSnapshotBusy = false;
+    }
+  }
+
+  private async shareExistingProgress(snapshot: ShareSnapshotResult, title: string = '项目进展'): Promise<void> {
+    const context = getContext(this) as common.UIAbilityContext;
+    const url = Constants.requireBaseUrl() + snapshot.sharePath;
+    const result = await this.systemShareService.shareText(context, title, url);
+    promptAction.showToast({ message: result === 'SHARED' ? '已打开系统分享面板' :
+      result === 'COPIED_FALLBACK' ? '链接已复制到剪贴板' : '未能分享或复制链接' });
+  }
+
+  private async revokeShareProgress(snapshotId: string): Promise<void> {
+    if (this.shareSnapshotBusy) return;
+    try {
+      const choice = await promptAction.showDialog({
+        title: '撤销分享链接？', message: '撤销后，原链接将立即失效。',
+        buttons: [{ text: '取消', color: '#666666' }, { text: '撤销', color: '#CF3B2B' }]
+      });
+      if (choice.index !== 1 || this.shareSnapshotBusy) return;
+    } catch (_error) { return; }
+    this.shareSnapshotBusy = true;
+    try {
+      await this.projectService.revokeShareSnapshot(this.projectId, snapshotId);
+      this.shareSnapshots = this.shareSnapshots.filter(row => row.id !== snapshotId);
+    } catch (error) {
+      this.shareError = error instanceof ApiError ? error.message : '撤销失败，请重试';
+    } finally {
+      this.shareSnapshotBusy = false;
+    }
+  }
+
+  @Builder
+  private ShareProgressSheet() {
+    Column({ space: PMSpacing.MD }) {
+      Text('分享项目进展').fontSize(PMFontSize.PAGE_TITLE).fontColor(PMColors.INK_PRIMARY)
+      if (this.shareError !== '') {
+        Text(this.shareError).fontSize(PMFontSize.BODY).fontColor(PMColors.RISK)
+      }
+      Scroll() {
+        Column({ space: PMSpacing.SM }) {
+          if (this.sharePreview.previewHash !== '') {
+            Text('发布后，任何拿到链接的人都能在 7 天内查看以下内容。你可以随时撤销链接。').fontSize(PMFontSize.BODY).fontColor(PMColors.INK_SECONDARY)
+            Text(this.sharePreview.content.project.title).fontSize(PMFontSize.PRIMARY_JUDGEMENT).fontWeight(FontWeight.Bold)
+            if (this.sharePreview.content.project.goal !== '') {
+              Text(this.sharePreview.content.project.goal).fontSize(PMFontSize.BODY)
+            }
+            ForEach(this.sharePreview.content.currentCards, (card: SharePreviewCard) => {
+              Text(card.title).fontSize(PMFontSize.BODY).fontWeight(FontWeight.Medium)
+              Text(card.summary).fontSize(PMFontSize.BODY)
+            })
+            Text('未完成 ' + this.sharePreview.content.actions.open + ' 项 · 已完成 ' + this.sharePreview.content.actions.done + ' 项')
+              .fontSize(PMFontSize.BODY).fontWeight(FontWeight.Medium)
+            ForEach(this.sharePreview.content.actions.items, (action: SharePreviewAction) => {
+              Text(action.title + ' · ' + TextFormatters.statusToChinese(action.status) +
+                (action.dueAt ? ' · 截止 ' + TextFormatters.shanghaiDate(action.dueAt) : '')).fontSize(PMFontSize.BODY)
+            })
+          }
+          if (this.shareSnapshots.length > 0) {
+            Text('有效链接').fontSize(PMFontSize.BODY).fontWeight(FontWeight.Bold).margin({ top: PMSpacing.MD })
+            ForEach(this.shareSnapshots, (snapshot: ShareSnapshotResult) => {
+              Row({ space: PMSpacing.SM }) {
+                Text('到期 ' + TextFormatters.shanghaiDate(snapshot.expiresAt)).layoutWeight(1)
+                Button('分享').enabled(!this.shareSnapshotBusy).onClick(() => {
+                  void this.shareExistingProgress(snapshot).catch(() => { this.shareError = '暂时无法打开分享面板'; });
+                })
+                Button('撤销').enabled(!this.shareSnapshotBusy).onClick(() => { void this.revokeShareProgress(snapshot.id); })
+              }.width('100%')
+            }, (snapshot: ShareSnapshotResult) => snapshot.id)
+          }
+        }.width('100%').alignItems(HorizontalAlign.Start)
+      }.width('100%').layoutWeight(1)
+      if (this.sharePreview.previewHash !== '') {
+        Button(this.shareSnapshotBusy ? '处理中…' : '发布并分享')
+          .enabled(!this.shareSnapshotBusy).onClick(() => { void this.publishShare(); })
+      } else {
+        Button(this.shareSnapshotBusy ? '正在读取…' : '预览最新进展')
+          .enabled(!this.shareSnapshotBusy).onClick(() => { void this.loadShareProgress(); })
+      }
+    }.width('100%').height('100%').alignItems(HorizontalAlign.Start).padding(PMSpacing.LG)
   }
 
   @Builder
@@ -2994,7 +3104,7 @@ struct ProjectHome {
               this.openMeetingEntry();
             })
 
-          Button(this.shareSnapshotBusy ? '生成中…' : '分享进展').type(ButtonType.Normal)
+          Button('分享进展').type(ButtonType.Normal)
             .constraintSize({ minHeight: 48 })
             .fontSize(PMFontSize.CAPTION)
             .fontColor(PMColors.INK_SECONDARY)
@@ -3002,7 +3112,10 @@ struct ProjectHome {
             .borderRadius(PMRadius.SM)
             .enabled(!this.shareSnapshotBusy)
             .onClick(() => {
-              void this.shareReadOnlyProgress();
+              void this.openShareProgress();
+            })
+            .bindSheet($$this.showShareSheet, this.ShareProgressSheet(), {
+              height: SheetSize.LARGE, dragBar: true, showClose: true
             })
         }
       }
@@ -3118,7 +3231,7 @@ struct ProjectHome {
           Text('待办行动')
             .fontSize(PMFontSize.CAPTION)
             .fontColor(PMColors.INK_TERTIARY)
-          Text(`${this.actions.filter((a) => !a.isSimulated && (a.status === 'TODO' || a.status === 'DOING')).length} 项`)
+          Text(`${this.actions.filter((a) => isOpenActionStatus(a.status, a.isSimulated)).length} 项`)
             .fontSize(PMFontSize.SECTION_TITLE)
             .fontWeight(FontWeight.Bold)
             .fontColor(PMColors.INK_PRIMARY)
@@ -3482,7 +3595,7 @@ struct ProjectHome {
       .height(4)
 
       Row() {
-        Text(`${this.project.cards.length} 条记忆 · ${this.actions.filter((a: ActionItem) => !a.isSimulated && a.status !== 'DONE' && a.status !== 'CANCELLED').length} 项待推进行动 · ${this.artifacts.length} 份成果草稿`)
+        Text(`${this.project.cards.length} 条记忆 · ${this.actions.filter((a: ActionItem) => isOpenActionStatus(a.status, a.isSimulated)).length} 项待推进行动 · ${this.artifacts.length} 份成果草稿`)
           .fontSize(11)
           .fontColor(PMColors.INK_TERTIARY)
           .layoutWeight(1)
@@ -4914,7 +5027,7 @@ if (this.attachmentSearchOpen) {
       const inDesc = (action.description ?? '').toLowerCase().includes(q);
       if (!inTitle && !inDesc) { return false; }
     }
-    return this.actionStatusFilter === 'ALL' || (this.actionStatusFilter === 'ACTIVE' ? action.status !== 'DONE' && action.status !== 'CANCELLED' : action.status === this.actionStatusFilter);
+    return this.actionStatusFilter === 'ALL' || (this.actionStatusFilter === 'ACTIVE' ? isOpenActionStatus(action.status, action.isSimulated) : action.status === this.actionStatusFilter);
   }
   private dueLabel(action: ActionItem): string {
     const due = action.dueAt ?? '';
@@ -4924,7 +5037,7 @@ if (this.attachmentSearchOpen) {
     return days < 0 ? `已逾期 ${-days} 天` : days === 0 ? '今天截止' : `距截止 ${days} 天`;
   }
   private actionCount(status: string): number {
-    return this.actions.filter((a: ActionItem) => !a.isSimulated && (status === 'ACTIVE' ? a.status !== 'DONE' && a.status !== 'CANCELLED' : a.status === status)).length;
+    return this.actions.filter((a: ActionItem) => !a.isSimulated && (status === 'ACTIVE' ? isOpenActionStatus(a.status, a.isSimulated) : a.status === status)).length;
   }
   @Builder
   private ActionRow(action: ActionItem) {

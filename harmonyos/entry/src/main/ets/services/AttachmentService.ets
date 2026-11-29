@@ -57,7 +57,7 @@ export class AttachmentService {
     }
   }
 
-  async upload(projectId: string, fileUri: string, fileName: string, mimeType: string): Promise<AttachmentUploadResult> {
+  async upload(projectId: string, fileUri: string, fileName: string, mimeType: string, originalOnly: boolean = false): Promise<AttachmentUploadResult> {
     const request = http.createHttp();
     try {
       // 系统 http 只有在声明 multipart 时才发送 multiFormDataList；boundary 由系统补上。
@@ -66,7 +66,8 @@ export class AttachmentService {
       if (token !== '') {
         headers['Authorization'] = `Bearer ${token}`;
       }
-      const response = await request.request(`${Constants.requireBaseUrl()}/api/projects/${projectId}/attachments`, {
+      const path = Constants.requireBaseUrl() + '/api/projects/' + projectId + '/attachments';
+      const response = await request.request(originalOnly ? path + '?processing=original-only' : path, {
         method: http.RequestMethod.POST,
         header: headers,
         multiFormDataList: [{

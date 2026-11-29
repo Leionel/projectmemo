@@ -1,3 +1,4 @@
+import { BusinessError } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { scanBarcode, scanCore } from '@kit.ScanKit';
@@ -5,6 +6,7 @@ import { parseScannedValue, ScanIntent } from '../common/ScanIntentContract';
 
 const TAG = 'ScanInputService';
 const DOMAIN = 0x0000;
+const SCAN_CANCELLED = 1000500002;
 
 export interface ScanInputResult {
   ok: boolean;
@@ -30,7 +32,9 @@ export class ScanInputService {
       }
       return { ok: true, intent: parseScannedValue(value), reason: '' };
     } catch (err) {
-      hilog.warn(DOMAIN, TAG, 'Scan unavailable, treat as cancelled: %{public}s', JSON.stringify(err));
+      const code = (err as BusinessError).code;
+      if (code === SCAN_CANCELLED) return { ok: false, intent: parseScannedValue(''), reason: 'SCAN_CANCELLED' };
+      hilog.warn(DOMAIN, TAG, 'Scan unavailable: %{public}d', code);
       return { ok: false, intent: parseScannedValue(''), reason: 'SCAN_UNAVAILABLE' };
     }
   }

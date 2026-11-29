@@ -19,7 +19,7 @@ import { NextRequest } from "next/server";
 import { db } from "@/lib/db";
 import { hashPassword } from "@/lib/auth/password";
 import { createSession } from "@/lib/auth/session";
-import { POST as createShareRoute } from "@/app/api/projects/[id]/share-snapshots/route";
+import { GET as getShares, POST as createShareRoute } from "@/app/api/projects/[id]/share-snapshots/route";
 import { DELETE as revokeShareRoute } from "@/app/api/projects/[id]/share-snapshots/[snapshotId]/route";
 import { readPublicShareSnapshot } from "@/lib/services/projectShareService";
 
@@ -46,11 +46,28 @@ async function createProjectWithMember(label: string) {
   return { owner, project, token };
 }
 
-function createRequest(projectId: string, token: string) {
+type ShareApproval = { previewHash: string; requestId: string };
+
+function createRequest(projectId: string, token: string, approval?: ShareApproval) {
   return new NextRequest(`http://localhost/api/projects/${projectId}/share-snapshots`, {
     method: "POST",
-    headers: { authorization: `Bearer ${token}` },
+    body: approval ? JSON.stringify(approval) : undefined,
+    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
   });
+}
+
+async function prepareApproval(projectId: string, token: string): Promise<ShareApproval> {
+  const request = new Request("http://localhost/api/projects/" + projectId + "/share-snapshots?preview=1", {
+    headers: { authorization: "Bearer " + token },
+  });
+  const response = await getShares(request, params(projectId));
+  expect(response.status).toBe(200);
+  const { previewHash, requestId } = await response.json();
+  return { previewHash, requestId };
+}
+
+async function publish(projectId: string, token: string) {
+  return createShareRoute(createRequest(projectId, token, await prepareApproval(projectId, token)), params(projectId));
 }
 
 function revokeRequest(projectId: string, snapshotId: string, token: string) {
@@ -66,7 +83,7 @@ const revokeParams = (id: string, snapshotId: string) => ({ params: Promise.reso
 describe("POST /api/projects/[id]/share-snapshots", () => {
   it("creates a 7-day share snapshot for project members only", async () => {
     const { project, token } = await createProjectWithMember("分享");
-    const response = await createShareRoute(createRequest(project.id, token), params(project.id));
+    const response = await publish(project.id, token);
     expect(response.status).toBe(201);
     const payload = await response.json();
     expect(typeof payload.token).toBe("string");
@@ -81,6 +98,25 @@ describe("POST /api/projects/[id]/share-snapshots", () => {
     const forbidden = await createShareRoute(createRequest(project.id, strangerToken), params(project.id));
     expect(forbidden.status).toBe(404);
   });
+});
+
+it("requires an approved preview, rejects changed content, and replays a committed request", async () => {
+  const { project, token } = await createProjectWithMember("确认");
+  const unconfirmed = await createShareRoute(createRequest(project.id, token), params(project.id));
+  expect(unconfirmed.status).toBe(428);
+  const old = await prepareApproval(project.id, token);
+  await db.project.update({ where: { id: project.id }, data: { goal: "已更新的公开目标" } });
+  const changed = await createShareRoute(createRequest(project.id, token, old), params(project.id));
+  expect(changed.status).toBe(409);
+  expect(await db.projectShareSnapshot.count({ where: { projectId: project.id } })).toBe(0);
+
+  const approved = await prepareApproval(project.id, token);
+  const result = await createShareRoute(createRequest(project.id, token, approved), params(project.id));
+  const replay = await createShareRoute(createRequest(project.id, token, approved), params(project.id));
+  expect(result.status).toBe(201);
+  expect(replay.status).toBe(201);
+  expect(await replay.json()).toEqual(await result.json());
+  expect(await db.projectShareSnapshot.count({ where: { projectId: project.id } })).toBe(1);
 });
 
 describe("readPublicShareSnapshot", () => {
@@ -102,7 +138,10 @@ describe("readPublicShareSnapshot", () => {
     await db.actionItem.create({ data: { projectId: project.id, title: "已完成演示稿", status: "DONE", priority: 3, completedAt: new Date() } });
     await db.actionItem.create({ data: { projectId: project.id, title: "模拟数据行动", status: "DOING", priority: 1, isSimulated: true } });
 
-    const created = await (await createShareRoute(createRequest(project.id, token), params(project.id))).json();
+    await db.actionItem.create({ data: { projectId: project.id, title: "邮箱 fixture@example.test", status: "TODO" } });
+    await db.actionItem.create({ data: { projectId: project.id, title: "附件 /api/private/attachment", status: "DONE" } });
+    await db.actionItem.create({ data: { projectId: project.id, title: "已取消的草稿", status: "CANCELLED" } });
+    const created = await (await publish(project.id, token)).json();
     const read = await readPublicShareSnapshot(created.token);
     expect(read.status).toBe("ACTIVE");
     if (read.status !== "ACTIVE") throw new Error("snapshot should be active");
@@ -111,19 +150,28 @@ describe("readPublicShareSnapshot", () => {
     const cardTitles = read.snapshot.currentCards.map((card: { title: string }) => card.title);
     expect(cardTitles).toContain("当前有效结论");
     expect(cardTitles).not.toContain("旧的失效结论");
-    expect(read.snapshot.actions.open).toBe(1);
-    expect(read.snapshot.actions.done).toBe(1);
+    expect(read.snapshot.actions.open).toBe(2);
+    expect(read.snapshot.actions.done).toBe(2);
     const serialized = JSON.stringify(read.snapshot);
     expect(serialized).not.toContain(owner.username);
     expect(serialized).not.toContain(owner.passwordHash);
     expect(serialized).not.toContain("tokenHash");
     expect(serialized).not.toContain("storageKey");
     expect(serialized).not.toContain("模拟数据行动");
+    expect(serialized).not.toContain("fixture@example.test");
+    expect(serialized).not.toContain("/api/private");
+    expect(serialized).not.toContain("已取消的草稿");
   });
 
   it("reports revocation and expiry explicitly", async () => {
     const { project, token } = await createProjectWithMember("生命周期");
-    const created = await (await createShareRoute(createRequest(project.id, token), params(project.id))).json();
+    const created = await (await publish(project.id, token)).json();
+    expect((await readPublicShareSnapshot(created.token)).status).toBe("ACTIVE");
+
+    const unrelated = await createUser("无访问权");
+    const other = await createSession(unrelated.id);
+    const denied = await revokeShareRoute(revokeRequest(project.id, created.id, other.token), revokeParams(project.id, created.id));
+    expect(denied.status).toBe(404);
     expect((await readPublicShareSnapshot(created.token)).status).toBe("ACTIVE");
 
     const revoked = await revokeShareRoute(revokeRequest(project.id, created.id, token), revokeParams(project.id, created.id));
@@ -131,7 +179,7 @@ describe("readPublicShareSnapshot", () => {
     expect((await revoked.json()).status).toBe("REVOKED");
     expect((await readPublicShareSnapshot(created.token)).status).toBe("REVOKED");
 
-    const second = await (await createShareRoute(createRequest(project.id, token), params(project.id))).json();
+    const second = await (await publish(project.id, token)).json();
     await db.projectShareSnapshot.update({ where: { id: second.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
     expect((await readPublicShareSnapshot(second.token)).status).toBe("EXPIRED");
   });

@@ -238,10 +238,14 @@ export async function findAction(projectId: string, actionId: string) {
 
 export async function updateAction(projectId: string, actionId: string, input: ActionUpdateInput) {
   const existing = await findAction(projectId, actionId);
+  if (existing.isSimulated) {
+    throw new AppError("SIMULATED_ACTION", "演示行动不能修改为真实进展", 409);
+  }
   if (input.status && input.status !== existing.status) {
     const allowed: Record<string, string[]> = {
-      TODO: ["DOING", "CANCELLED"],
-      DOING: ["TODO", "CANCELLED"],
+      TODO: ["DOING", "BLOCKED", "CANCELLED"],
+      DOING: ["TODO", "BLOCKED", "CANCELLED"],
+      BLOCKED: ["TODO", "DOING", "CANCELLED"],
       DONE: [],
       CANCELLED: [],
     };

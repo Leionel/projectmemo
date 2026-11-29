@@ -45,7 +45,6 @@ export async function exportAccountData(userId: string): Promise<AccountExportPa
       where: { ownerUserId: userId, scopeType: "ACCOUNT", kind: { in: ["PREFERENCE", "BACKGROUND", "FOCUS"] } },
       select: { id: true, kind: true, canonicalStatement: true, statusProjection: true, createdAt: true, updatedAt: true },
       orderBy: { createdAt: "asc" },
-      take: 500,
     }),
   ]);
 

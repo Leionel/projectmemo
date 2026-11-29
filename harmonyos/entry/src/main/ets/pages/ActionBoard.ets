@@ -406,9 +406,9 @@ struct ActionBoard {
     }
     this.editBusy = true;
     try {
-      await this.actionService.updateContent(this.projectId, this.editActionId, this.editTitle.trim(), this.editDescription.trim());
       const dueIso = dueAtIsoFromDateInput(this.editDueDate);
-      if (dueIso !== '') await this.actionService.updateDueAt(this.projectId, this.editActionId, dueIso);
+      await this.actionService.updateContent(this.projectId, this.editActionId, this.editTitle.trim(), this.editDescription.trim(),
+        dueIso !== '' ? dueIso : undefined);
       this.closeActionEditor();
       promptAction.showToast({ message: '行动已更新' });
       await this.loadActions();

@@ -1,3 +1,4 @@
+import { actionStatusesOpen } from "@/lib/types";
 import { db } from "@/lib/db";
 import { readableProjectNotice } from "@/lib/projectNotice";
 import { isFeatureEnabled } from "@/lib/config/features";
@@ -32,7 +33,7 @@ export async function loadGlobalFocus(userId: string, archived = false): Promise
     missionEnabled ? db.agentMission.findMany({ where: { ...missionWhere, status: { in: ["READY", "RUNNING"] } }, select: { ...missionSummarySelect, project }, orderBy: [{ updatedAt: "desc" }, { id: "desc" }], take: LIMIT + 1 }) : [],
     // 终态 + 未结算 UNKNOWN 的有界只读窗口：不新增顶层数组，命中项并入 waiting；失败降级为空窗口，不让整个 Focus 读取失败。
     missionEnabled ? db.agentMission.findMany({ where: { ...missionWhere, status: { in: terminalStates } }, select: { ...missionSummarySelect, project, finishedAt: true }, orderBy: [{ updatedAt: "desc" }, { id: "desc" }], take: LIMIT + 1 }).catch(() => null) : null,
-    db.actionItem.findMany({ where: { project: projectScope, isSimulated: false, status: { in: ["TODO", "DOING", "BLOCKED"] } }, select: { id: true, title: true, description: true, status: true, dueAt: true, createdAt: true, project }, orderBy: [{ priority: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: LIMIT + 1 }),
+    db.actionItem.findMany({ where: { project: projectScope, isSimulated: false, status: { in: [...actionStatusesOpen] } }, select: { id: true, title: true, description: true, status: true, dueAt: true, createdAt: true, project }, orderBy: [{ priority: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: LIMIT + 1 }),
     db.agentIntervention.findMany({ where: { NOT:{dedupeKey:{startsWith:"goal:"}}, project: projectScope, isSimulated: false, OR: [{ status: "OPEN" }, { status: "SNOOZED", snoozedUntil: { lte: now } }] }, select: { id: true, title: true, content: true, status: true,severity:true, createdAt: true, project }, orderBy: [{ severity: "desc" }, { createdAt: "desc" }, { id: "desc" }], take: LIMIT + 1 }),
     db.knowledgeCard.findMany({ where: { project: projectScope, archivedAt: null }, select: { id: true, title: true, summary: true, createdAt: true, capture: {select: {rawText: true}}, project }, orderBy: [{ createdAt: "desc" }, { id: "desc" }], take: 4 }),
   ]);
@@ -55,7 +56,7 @@ export async function loadGlobalFocus(userId: string, archived = false): Promise
   });
   const [runningCount, actionCount, reminderCount, nextDeadline] = await Promise.all([
     missionEnabled ? db.agentMission.count({where: {...missionWhere, status: {in: ["READY", "RUNNING"]}}}) : 0,
-    db.actionItem.count({where: {project: projectScope, isSimulated: false, status: {in: ["TODO", "DOING", "BLOCKED"]}}}),
+    db.actionItem.count({where: {project: projectScope, isSimulated: false, status: {in: [...actionStatusesOpen]}}}),
     db.agentIntervention.count({where: {NOT:{dedupeKey:{startsWith:"goal:"}},project: projectScope, isSimulated: false, OR: [{status: "OPEN"}, {status: "SNOOZED", snoozedUntil: {lte: now}}]}}),
     db.project.findFirst({where: {...projectScope, deadline: {gte: now}}, select: {id: true, title: true, deadline: true}, orderBy: [{deadline: "asc"}, {id: "asc"}]}),
   ]);

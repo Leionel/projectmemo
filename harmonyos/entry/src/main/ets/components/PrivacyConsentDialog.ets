@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { PMColors, PMFontSize, PMRadius, PMSpacing } from '../common/DesignTokens';
+import { LegalDocumentView } from './LegalDocumentView';
 import { PrivacyConsentStore } from '../common/PrivacyConsentStore';
 
 /**
@@ -9,7 +10,7 @@ import { PrivacyConsentStore } from '../common/PrivacyConsentStore';
 @Component
 export struct PrivacyConsentDialog {
   onAccepted: () => void = () => {};
-  @State private expanded: boolean = false;
+  @State private legalDocument: string = '';
   @State private submitting: boolean = false;
 
   private async accept(): Promise<void> {
@@ -40,6 +41,15 @@ export struct PrivacyConsentDialog {
   }
 
   build() {
+    if (this.legalDocument !== '') {
+      LegalDocumentView({ kind: this.legalDocument, onClose: () => { this.legalDocument = ''; } })
+    } else {
+      this.Gate()
+    }
+  }
+
+  @Builder
+  private Gate() {
     Column() {
       Scroll() {
         Column({ space: PMSpacing.MD }) {
@@ -48,34 +58,21 @@ export struct PrivacyConsentDialog {
             .fontWeight(FontWeight.Medium)
             .fontColor(PMColors.INK_PRIMARY)
 
-          Text('忆程保存你的账号信息与你主动录入的项目材料，并使用必要权限让项目过程可被记录和找回。')
+          Text('请先阅读隐私政策和用户服务协议，再决定是否继续。')
             .fontSize(PMFontSize.BODY)
             .fontColor(PMColors.INK_SECONDARY)
             .lineHeight(22)
 
-          this.SummaryLine('收集范围', '账号与邮箱、项目材料与附件、设备本地匿名游标')
-          this.SummaryLine('权限用途', '网络同步、日历读写、相册相机、端侧 OCR 与麦克风语音速记')
-          this.SummaryLine('AI 边界', '生成内容仅作辅助参考，需你确认后才会写入项目事实')
+          this.SummaryLine('保存的信息', '账号信息、你添加的项目资料，以及用于同步提醒的设备标记')
+          this.SummaryLine('系统权限', '联网同步项目，按需使用日历、相册、相机和麦克风')
+          this.SummaryLine('AI 如何处理材料', '使用云端 AI 功能时，相关材料可能交由模型服务商处理')
 
-          if (this.expanded) {
-            Text('你可以随时查询、导出或注销账号；注销入口在设置-账号内，注销后仅由你持有的项目会被删除。')
-              .fontSize(PMFontSize.BODY)
-              .fontColor(PMColors.INK_SECONDARY)
-              .lineHeight(22)
-          }
-
-          Row({ space: PMSpacing.XS }) {
-            Text(this.expanded ? '收起详细说明' : '详细说明')
-              .fontSize(PMFontSize.SECONDARY)
-              .fontColor(PMColors.BRAND)
-              .onClick(() => { this.expanded = !this.expanded; })
-            Text('完整文本见忆程网页端 /privacy 与 /terms')
-              .fontSize(PMFontSize.CAPTION)
-              .fontColor(PMColors.INK_TERTIARY)
-              .layoutWeight(1)
-              .textAlign(TextAlign.End)
-          }
-          .width('100%')
+          Row({ space: PMSpacing.SM }) {
+            Button('隐私政策', { type: ButtonType.Normal })
+              .onClick(() => { this.legalDocument = 'privacy'; })
+            Button('用户服务协议', { type: ButtonType.Normal })
+              .onClick(() => { this.legalDocument = 'terms'; })
+          }.width('100%')
 
           Button(this.submitting ? '正在保存…' : '同意并继续')
             .type(ButtonType.Normal)
@@ -90,7 +87,7 @@ export struct PrivacyConsentDialog {
             .enabled(!this.submitting)
             .onClick(() => { void this.accept(); })
 
-          Button('暂不同意并退出')
+          Button('不同意，退出应用')
             .type(ButtonType.Normal)
             .fontSize(PMFontSize.BODY)
             .fontColor(PMColors.INK_SECONDARY)

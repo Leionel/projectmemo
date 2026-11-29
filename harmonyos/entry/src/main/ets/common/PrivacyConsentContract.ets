@@ -1,5 +1,5 @@
 /** 隐私门禁策略版本：政策文本更新时递增，旧同意记录自动失效并重新征求同意。 */
-export const PRIVACY_POLICY_VERSION: string = '2026-11-29';
+export const PRIVACY_POLICY_VERSION: string = '2026-11-29.2';
 
 /** 是否仍需征求隐私同意：只认可与当前版本完全一致的同意记录。 */
 export function needsPrivacyConsent(acceptedVersion: string): boolean {

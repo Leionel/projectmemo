@@ -19,10 +19,6 @@ function formatTime(iso: string): string {
   }).format(new Date(iso));
 }
 
-function daysLeft(expiresAt: string): number {
-  return Math.max(0, Math.ceil((Date.parse(expiresAt) - Date.now()) / 86_400_000));
-}
-
 function StatusPage({ title, description }: { title: string; description: string }) {
   return (
     <main className="mx-auto w-full max-w-2xl px-5 pb-24 pt-16 text-[var(--ink)] sm:px-8">
@@ -38,30 +34,29 @@ export default async function ShareSnapshotPage({ params }: { params: Promise<{ 
   const result = await readPublicShareSnapshot(token);
 
   if (result.status === "NOT_FOUND") {
-    return <StatusPage title="快照不存在" description="这个分享链接不存在或已被移除。" />;
+    return <StatusPage title="找不到分享链接" description="请确认链接是否完整，或联系分享者重新发送。" />;
   }
   if (result.status === "REVOKED") {
-    return <StatusPage title="分享已撤销" description="项目成员已撤销这份进展快照，链接不再可访问。" />;
+    return <StatusPage title="分享已关闭" description="如需查看项目进展，请联系分享者获取新链接。" />;
   }
   if (result.status === "EXPIRED") {
-    return <StatusPage title="分享已过期" description="只读进展快照的有效期为 7 天，这份快照已过期。" />;
+    return <StatusPage title="分享链接已过期" description="请联系分享者重新生成链接。" />;
   }
 
   const { snapshot, expiresAt } = result;
-  const remainingDays = daysLeft(expiresAt);
   return (
     <main className="mx-auto w-full max-w-3xl px-5 pb-24 pt-10 text-[var(--ink)] sm:px-8">
       <p className="text-xs font-semibold tracking-[0.18em] text-[var(--muted)]">忆程 ProjectMemo · 只读进展快照</p>
       <h1 className="mt-3 text-3xl font-semibold tracking-tight" style={serif}>{snapshot.project.title}</h1>
       <p className="mt-3 text-[15px] leading-7 text-[var(--ink-soft)]">{snapshot.project.goal}</p>
       <p className="mt-3 text-xs text-[var(--muted)]">
-        快照生成于 {formatTime(snapshot.generatedAt)} · 还有 {remainingDays} 天过期
+        发布于 {formatTime(snapshot.generatedAt)} · {formatTime(expiresAt)} 到期
       </p>
 
       <section className="mt-9" aria-labelledby="current-conclusions">
-        <h2 id="current-conclusions" className="text-lg font-semibold" style={serif}>当前有效结论</h2>
+        <h2 id="current-conclusions" className="text-lg font-semibold" style={serif}>发布时的有效结论</h2>
         {snapshot.currentCards.length === 0 ? (
-          <p className="mt-2 text-sm text-[var(--ink-soft)]">项目还没有形成可展示的当前结论。</p>
+          <p className="mt-2 text-sm text-[var(--ink-soft)]">这次分享没有收录项目结论。</p>
         ) : (
           <ul className="mt-3 space-y-3">
             {snapshot.currentCards.map((card) => (
@@ -77,7 +72,7 @@ export default async function ShareSnapshotPage({ params }: { params: Promise<{ 
       <section className="mt-9" aria-labelledby="action-progress">
         <h2 id="action-progress" className="text-lg font-semibold" style={serif}>行动进度</h2>
         <p className="mt-2 text-sm text-[var(--ink-soft)]">
-          开放 {snapshot.actions.open} 项 · 已完成 {snapshot.actions.done} 项
+          未完成 {snapshot.actions.open} 项 · 已完成 {snapshot.actions.done} 项
         </p>
         {snapshot.actions.items.length > 0 && (
           <ul className="mt-3 space-y-2">

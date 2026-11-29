@@ -55,7 +55,7 @@ function tokenRequest(init: { token?: string; method: "POST" | "DELETE"; body?: 
 }
 
 describe("POST /api/push/tokens", () => {
-  it("registers idempotently and transfers ownership on re-login", async () => {
+  it("registers idempotently and prevents unilateral transfer", async () => {
     const user = await createUser("push-a");
     const { token } = await createSession(user.id);
 
@@ -72,12 +72,12 @@ describe("POST /api/push/tokens", () => {
     expect(secondRow?.deviceKey).toBe("dev_2");
     expect(secondRow!.updatedAt.getTime()).toBeGreaterThanOrEqual(firstRow!.updatedAt.getTime());
 
-    // 同一台设备换账号登录：令牌归属随当前登录用户更新，不残留给旧账号推送。
+    // 移交必须先由原账户释放。
     const other = await createUser("push-b");
     const otherSession = await createSession(other.id);
     const third = await registerTokenRoute(tokenRequest({ token: otherSession.token, method: "POST", body: { platform: "HARMONY", pushToken: "tok_demo_001", deviceKey: "dev_2" } }));
-    expect(third.status).toBe(200);
-    expect((await db.devicePushToken.findUnique({ where: { pushToken: "tok_demo_001" } }))?.userId).toBe(other.id);
+    expect(third.status).toBe(409);
+    expect((await db.devicePushToken.findUnique({ where: { pushToken: "tok_demo_001" } }))?.userId).toBe(user.id);
   });
 
   it("requires authentication and validates the payload", async () => {

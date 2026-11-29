@@ -14,12 +14,12 @@ const deleteAccountRequest = z.object({
 
 export async function POST(request: NextRequest) {
   try {
-    const { user } = await authenticateUser(request);
+    const { user, session } = await authenticateUser(request);
     const parsed = deleteAccountRequest.safeParse(await request.json());
     if (!parsed.success) {
       throw new AppError("VALIDATION_ERROR", "请填写当前密码并输入「确认注销」后重试", 400);
     }
-    const result = await deleteAccount(user.id, parsed.data.password);
+    const result = await deleteAccount(user.id, parsed.data.password, session.id);
     return NextResponse.json(
       { deleted: true, ...result },
       {

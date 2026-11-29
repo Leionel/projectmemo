@@ -9,8 +9,8 @@ export const runtime = "nodejs";
 export async function DELETE(request: Request, { params }: { params: Promise<{ id: string; snapshotId: string }> }) {
   try {
     const { id, snapshotId } = await params;
-    const { user } = await authorizeProjectAccess(request, id);
-    const result = await revokeProjectShareSnapshot(user.id, id, snapshotId);
+    const { user, session } = await authorizeProjectAccess(request, id);
+    const result = await revokeProjectShareSnapshot(user.id, id, snapshotId, session.id);
     return NextResponse.json(result, { status: 200, headers: { "cache-control": "no-store" } });
   } catch (error) {
     return apiError(error);

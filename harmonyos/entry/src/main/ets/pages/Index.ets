@@ -23,6 +23,7 @@ import { AuthService, AccountQuota } from '../services/AuthService';
 import { WidgetDataService } from '../services/WidgetDataService';
 import { GlobalFocusPanel } from '../components/GlobalFocusPanel';
 import { LoginView } from '../components/LoginView';
+import { LegalDocumentView } from '../components/LegalDocumentView';
 import { PrivacyConsentDialog } from '../components/PrivacyConsentDialog';
 import { DeviceIdentity } from '../common/DeviceIdentity';
 import { deleteAccountConfirmError } from '../common/PrivacyConsentContract';
@@ -2190,9 +2191,10 @@ struct Index {
       this.InfoSheetRow('服务端地址', Constants.BASE_URL, PMColors.INK_PRIMARY)
 
       if (this.quota !== null) {
-        this.InfoSheetRow('今日云端额度', `已用 ${this.quota.dailyUsed} / ${this.quota.dailyLimit}`, PMColors.INK_PRIMARY)
+        this.InfoSheetRow('今日云端额度', this.quota.accountLimitApplies === false ? '共享平台每日额度' :
+          '已用 ' + this.quota.dailyUsed + ' / ' + this.quota.dailyLimit, PMColors.INK_PRIMARY)
         if (this.quota.globalProtectionActive) {
-          Text('今日云端总量已达保护上限，当前使用本地规则模式。')
+          Text('云模型暂不可用。你仍可记录和查看项目资料。')
             .fontSize(PMFontSize.CAPTION)
             .fontColor(PMColors.WARNING)
             .lineHeight(18)
@@ -2244,7 +2246,7 @@ struct Index {
           this.handleLogout();
         })
 
-      Text('退出会撤销会话并清除本地凭证，退出后需重新输入凭据。')
+      Text('下次使用时需要重新登录。')
         .fontSize(PMFontSize.CAPTION)
         .fontColor(PMColors.INK_TERTIARY)
         .lineHeight(18)
@@ -2267,7 +2269,7 @@ struct Index {
           this.openDeleteAccount();
         })
 
-      Text('注销后账号、会话与仅由你持有的项目将被删除，此操作不可恢复。')
+      Text('注销会删除账号和只有你一人的项目。')
         .fontSize(PMFontSize.CAPTION)
         .fontColor(PMColors.INK_TERTIARY)
         .lineHeight(18)
@@ -2326,7 +2328,7 @@ struct Index {
       this.feedbackContent = '';
       this.feedbackContact = '';
       this.showSettingsSheet = false;
-      promptAction.showToast({ message: '反馈已提交，感谢你的建议' });
+      promptAction.showToast({ message: '反馈已提交' });
     } catch (e) {
       this.feedbackError = e instanceof ApiError ? e.message : '反馈提交失败，请稍后重试';
     } finally {
@@ -2379,7 +2381,7 @@ struct Index {
         .border({ width: 1, color: PMColors.BORDER })
         .onChange((value: string) => { this.feedbackContent = value; })
 
-      TextInput({ text: this.feedbackContact, placeholder: '邮箱（选填，便于回复）' })
+      TextInput({ text: this.feedbackContact, placeholder: '邮箱（选填，用于回复）' })
         .fontSize(PMFontSize.BODY)
         .height(44)
         .backgroundColor(PMColors.SURFACE_SUBTLE)
@@ -2454,7 +2456,7 @@ struct Index {
             .fontSize(PMFontSize.PAGE_TITLE)
             .fontWeight(FontWeight.Medium)
             .fontColor(PMColors.INK_PRIMARY)
-          Text('账号、会话与仅由你持有的项目将被删除，此操作不可恢复；多人共享项目只移除你的成员身份。')
+          Text('注销后会立即退出登录。账号和只有你一人的项目将被删除，且无法恢复。多人项目会保留。如果你是唯一所有者，所有权会移交给剩余成员中最早加入的一位。')
             .fontSize(PMFontSize.BODY)
             .fontColor(PMColors.INK_SECONDARY)
             .lineHeight(22)
@@ -2906,7 +2908,11 @@ struct Index {
 
           Divider().color(PMColors.BORDER_SUBTLE)
 
-          this.SettingsNavRow('关于忆程', '版本 · 平台 · 产品说明', '', PMColors.INK_TERTIARY, PMColors.SURFACE_SUBTLE, 'about')
+          this.SettingsNavRow('关于忆程', '版本与平台', '', PMColors.INK_TERTIARY, PMColors.SURFACE_SUBTLE, 'about')
+          Divider().color(PMColors.BORDER_SUBTLE)
+          this.SettingsNavRow('隐私政策', '', '', PMColors.INK_TERTIARY, PMColors.SURFACE_SUBTLE, 'privacy')
+          Divider().color(PMColors.BORDER_SUBTLE)
+          this.SettingsNavRow('用户服务协议', '', '', PMColors.INK_TERTIARY, PMColors.SURFACE_SUBTLE, 'terms')
         }
         .width('100%')
         .padding({ left: PMSpacing.LG, right: PMSpacing.LG })
@@ -2948,6 +2954,9 @@ struct Index {
       this.DataSheet()
     } else if (this.settingsSheetMode === 'principles') {
       this.PrinciplesSheet()
+    } else if (this.settingsSheetMode === 'privacy' || this.settingsSheetMode === 'terms') {
+      LegalDocumentView({ kind: this.settingsSheetMode, onClose: () => { this.showSettingsSheet = false; } })
+        .constraintSize({ maxHeight: 640 })
     } else if (this.settingsSheetMode === 'about') {
       this.AboutSheet()
     }
@@ -3343,7 +3352,7 @@ struct Index {
                   Text('选择项目，进入原委托的成果页预览后加入').fontSize(12).fontColor(PMColors.INK_SECONDARY)
                 }.layoutWeight(1).alignItems(HorizontalAlign.Start)
                 Button('选择项目').onClick(() => { this.currentMainTabIndex = 0; })
-                Button('取消').onClick(() => { AppStorage.setOrCreate<string>('pendingShareUri', ''); AppStorage.setOrCreate<string>('pendingShareName', ''); })
+                Button('取消').onClick(() => { AppStorage.setOrCreate<string>('pendingShareUri', ''); AppStorage.setOrCreate<string>('pendingShareName', ''); AppStorage.setOrCreate<string>('pendingShareMime', ''); })
               }.padding(12).backgroundColor(PMColors.SURFACE_SUBTLE).borderRadius(12).margin({ left: 14, right: 14, bottom: 10 })
             }
             if (this.searchOpen && this.currentMainTabIndex < 3) {

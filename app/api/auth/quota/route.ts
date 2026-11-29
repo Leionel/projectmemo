@@ -26,6 +26,7 @@ export async function GET(request: Request) {
         day,
         dailyUsed,
         dailyLimit,
+        accountLimitApplies: security !== null,
         remaining: Math.max(0, dailyLimit - dailyUsed),
         globalProtectionActive: globalLimit <= 0 || globalUsed >= globalLimit,
       },

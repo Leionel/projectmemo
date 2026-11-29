@@ -120,8 +120,12 @@ export type InterventionTriggerValue = (typeof interventionTriggers)[number];
 export const interventionStatuses = ["OPEN", "ACCEPTED", "SNOOZED", "DISMISSED", "RESOLVED"] as const;
 export type InterventionStatusValue = (typeof interventionStatuses)[number];
 
-export const actionStatuses = ["TODO", "DOING", "DONE", "CANCELLED"] as const;
+export const actionStatuses = ["TODO", "DOING", "BLOCKED", "DONE", "CANCELLED"] as const;
 export type ActionStatusValue = (typeof actionStatuses)[number];
+export const actionStatusesOpen = ["TODO", "DOING", "BLOCKED"] as const;
+export function isOpenAction(action: { status: string; isSimulated?: boolean }) {
+  return !action.isSimulated && actionStatusesOpen.some(status => status === action.status);
+}
 
 export const interventionTriggerLabels: Record<InterventionTriggerValue, string> = {
   DEADLINE_NEAR: "截止日期逼近",
@@ -143,6 +147,7 @@ export const interventionStatusLabels: Record<InterventionStatusValue, string> =
 export const actionStatusLabels: Record<ActionStatusValue, string> = {
   TODO: "待开始",
   DOING: "进行中",
+  BLOCKED: "受阻",
   DONE: "已完成",
   CANCELLED: "已取消",
 };

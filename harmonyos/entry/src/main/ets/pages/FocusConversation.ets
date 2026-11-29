@@ -33,6 +33,8 @@ import { AgentMessageBlocks } from '../components/AgentMessageBlocks';
 import { AllowedAction, HydratedBlock } from '../models/AgentExperience';
 import { ConversationUIActionInput, ConversationReadStep, ConversationMemoryUseItem } from '../models/Conversation';
 import { ConversationDraftStore, ConversationDraft } from '../services/ConversationDraftStore';
+import { VoiceInputService } from '../services/VoiceInputService';
+import { VoiceInputState, mergeVoiceTranscript, voiceStateLabel } from '../common/VoiceInputContract';
 interface CloudHelpState { isVisible: boolean; }
 interface AgentMessageInput { message: ConversationMessage; }
 
@@ -47,6 +49,8 @@ struct FocusConversation {
   @State private attachBusy: boolean = false;
   private attachmentService: ConversationAttachmentService = new ConversationAttachmentService();
   private projectAttachmentService: AttachmentService = new AttachmentService();
+  private voiceService: VoiceInputService = new VoiceInputService();
+  @State private voiceState: VoiceInputState = 'IDLE';
   @State private busy: boolean = false;
   @State private pageVisible: boolean = true;
   @State @Watch('alertError') private error: string = '';
@@ -104,7 +108,7 @@ struct FocusConversation {
     if (this.pageVisible) { router.replaceUrl({ url: 'pages/LoginPage' }); }
   }
   aboutToAppear(): void { SessionStore.onSessionExpired(this.expired); this.initialize(); this.progressTimer = setInterval(() => { this.pollProgress(); }, 1500); }
-  aboutToDisappear(): void { this.restoreKeyboardMode(); this.saveComposer(); ConversationDraftStore.flush(); this.generation++; if (this.progressTimer >= 0) { clearInterval(this.progressTimer); } SessionStore.offSessionExpired(this.expired); }
+  aboutToDisappear(): void { void this.voiceService.dispose(); this.restoreKeyboardMode(); this.saveComposer(); ConversationDraftStore.flush(); this.generation++; if (this.progressTimer >= 0) { clearInterval(this.progressTimer); } SessionStore.offSessionExpired(this.expired); }
   onPageShow(): void {
     if (!this.keyboardModeApplied) { this.previousKeyboardMode = this.getUIContext().getKeyboardAvoidMode(); this.keyboardModeApplied = true; }
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE);
@@ -384,6 +388,28 @@ struct FocusConversation {
   private hasPresentation(message: ConversationMessage): boolean { return supportsAgentPresentation(message.presentation); }
   private saveComposer(): void { if (this.view.id === '') { return; } const draft = new ConversationDraft(); draft.answer = this.text; ConversationDraftStore.save(this.view.id + ':composer', draft); }
   private restoreComposer(): void { this.text = ConversationDraftStore.read(this.view.id + ':composer').answer; }
+  private voiceButtonText(): string {
+    if (this.voiceState === 'LISTENING') return '停止';
+    if (this.voiceState === 'REQUESTING_PERMISSION') return '权限…';
+    if (this.voiceState === 'STOPPING') return '整理…';
+    return '语音';
+  }
+  /** 语音结果只回填输入框并保存草稿，由用户核对后手动发送。 */
+  private async toggleVoice(): Promise<void> {
+    if (this.voiceState === 'LISTENING' || this.voiceState === 'STOPPING') {
+      await this.voiceService.stop();
+      return;
+    }
+    if (this.voiceState !== 'IDLE' || this.busy) return;
+    await this.voiceService.start(getContext(this) as common.UIAbilityContext, {
+      onState: (state: VoiceInputState): void => { this.voiceState = state; },
+      onTranscript: (text: string, _isFinal: boolean): void => {
+        this.text = mergeVoiceTranscript(this.text, text);
+        this.saveComposer();
+      },
+      onError: (message: string): void => { promptAction.showToast({ message }); }
+    });
+  }
   private modeIndex(): number { return this.investigationMode === 'QUICK' ? 0 : this.investigationMode === 'DEEP' ? 2 : 1; }
   private modeLabel(): string { return ['快速调查', '标准调查', '深入调查'][this.modeIndex()]; }
   private progressLabel(): string {
@@ -782,6 +808,13 @@ struct FocusConversation {
               Button({ type: ButtonType.Normal }) { SymbolGlyph($r('sys.symbol.paperclip')).fontSize(20).fontColor([PMColors.INK_SECONDARY]) }
                 .width(36).height(36).borderRadius(8).padding(0).margin({ left: 4 }).backgroundColor(Color.Transparent).enabled(!this.busy && !this.attachBusy)
                 .accessibilityText('添加附件：仅用于本次讨论或加入项目记忆').onClick(() => { this.pickAttachment(); })
+              Button(this.voiceButtonText(), { type: ButtonType.Normal }).constraintSize({ minHeight: 36 }).fontSize(12)
+                .fontColor(this.voiceState === 'LISTENING' ? PMColors.BRAND : PMColors.INK_SECONDARY)
+                .backgroundColor(this.voiceState === 'LISTENING' ? PMColors.BRAND_LIGHT : Color.Transparent)
+                .padding({ left: 8, right: 8 })
+                .enabled(!this.busy && !this.attachBusy && this.voiceState !== 'REQUESTING_PERMISSION')
+                .accessibilityText(voiceStateLabel(this.voiceState))
+                .onClick(() => { void this.toggleVoice(); })
               Row({ space: 6 }) {
                 Checkbox().width(18).height(18).selectedColor(PMColors.BRAND).select(this.cloud).enabled(this.analysisReady && this.cloudAvailable && !this.busy).onChange((v: boolean) => { this.cloud = v; this.pending = null; })
                 Text(this.cloudAvailable ? '云端分析' : '本地整理').fontSize(12).fontColor(PMColors.INK_SECONDARY)

@@ -22,6 +22,7 @@ import missionWorkbenchTest from './MissionWorkbench.test';
 import nativeMaterialContractTest from './NativeMaterialContract.test';
 import privacyConsentContractTest from './PrivacyConsentContract.test';
 import onDeviceOcrContractTest from './OnDeviceOcrContract.test';
+import voiceInputContractTest from './VoiceInputContract.test';
 
 export default function testsuite() {
   localUnitTest();
@@ -48,6 +49,7 @@ export default function testsuite() {
   nativeMaterialContractTest();
   privacyConsentContractTest();
   onDeviceOcrContractTest();
+  voiceInputContractTest();
 }
 
 

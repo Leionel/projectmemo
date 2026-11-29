@@ -16,6 +16,15 @@ class FeedbackInput {
   contact: string = '';
 }
 
+/** 今日云端额度与全局熔断状态。 */
+export class AccountQuota {
+  day: string = '';
+  dailyUsed: number = 0;
+  dailyLimit: number = 0;
+  remaining: number = 0;
+  globalProtectionActive: boolean = false;
+}
+
 export class AuthService {
   private client: ApiClient = new ApiClient();
 
@@ -58,6 +67,11 @@ export class AuthService {
     input.content = content;
     input.contact = contact;
     await this.client.post<Object>('/api/feedback', input);
+  }
+
+  /** 透明配额查询：今日账号云端额度与全局熔断状态。 */
+  async getQuota(): Promise<AccountQuota> {
+    return this.client.get<AccountQuota>('/api/auth/quota');
   }
 
   /**

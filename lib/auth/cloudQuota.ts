@@ -14,6 +14,7 @@ import type { ConversationSource } from "@/lib/types/conversation";
 import { readSourceObservation } from "@/lib/conversation/sourceObservation";
 import { assertDirectiveEffect } from "@/lib/continuity/directiveService";
 import { intakeDirectiveEpoch } from "@/lib/intake/contracts";
+import { reserveGlobalCloudCall } from "@/lib/auth/globalCloudBudget";
 
 export type WorkspaceBilling = { userId: string; turnId: string; purpose: ModelPurpose; sessionId?: string; inputTokens?: number; outputTokens?: number; provider?: string; requestHash?: string;
   callId?: string; promptId?: string; promptVersion?: string; outputSchemaVersion?: number };
@@ -59,6 +60,7 @@ export async function reserveIntakeCloudCall(billing: IntakeBilling): Promise<vo
         throw new AppError("CLOUD_ACCESS_DISABLED", "当前账号未开通云模型额度，可先保存材料", 403);
       const day = shanghaiDay();
       await tx.accountCloudUsage.upsert({ where: { userId_day: { userId: billing.userId, day } }, create: { userId: billing.userId, day, used: 0 }, update: {} });
+      await reserveGlobalCloudCall(tx, day);
       const consumed = await tx.accountCloudUsage.updateMany({
         where: { userId: billing.userId, day, used: { lt: account.dailyCloudLimit } }, data: { used: { increment: 1 } },
       });
@@ -105,6 +107,7 @@ export async function reserveReviewCloudCall(billing: ReviewBilling): Promise<vo
       if (!account.emailVerifiedAt || account.dailyCloudLimit <= 0) throw new AppError("CLOUD_ACCESS_DISABLED", "当前账号未开通云模型额度", 403);
       const day = shanghaiDay();
       await tx.accountCloudUsage.upsert({ where: { userId_day: { userId: billing.userId, day } }, create: { userId: billing.userId, day, used: 0 }, update: {} });
+      await reserveGlobalCloudCall(tx, day);
       const consumed = await tx.accountCloudUsage.updateMany({ where: { userId: billing.userId, day, used: { lt: account.dailyCloudLimit } }, data: { used: { increment: 1 } } });
       if (!consumed.count) throw new AppError("CLOUD_QUOTA_EXHAUSTED", "今日云模型调用额度已用完", 429);
     }
@@ -152,6 +155,7 @@ export async function reserveWorkspaceCloudCall(billing: WorkspaceBilling): Prom
       const day = shanghaiDay();
       await tx.accountCloudUsage.upsert({ where: { userId_day: { userId: billing.userId, day } },
         create: { userId: billing.userId, day, used: 0 }, update: {} });
+      await reserveGlobalCloudCall(tx, day);
       const consumed = await tx.accountCloudUsage.updateMany({
         where: { userId: billing.userId, day, used: { lt: account.dailyCloudLimit } },
         data: { used: { increment: 1 } },
@@ -245,6 +249,8 @@ export async function reserveCloudCall(projectId?: string): Promise<void> {
     owner.user.security ? [owner.user.security] : [],
   );
   if (!accounts.length) return;
+  // 一次云调用只占一个全局名额；账户配额仍按项目所有者逐个扣减。
+  await reserveGlobalCloudCall(tx, day);
     for (const account of accounts) {
       if (!account.emailVerifiedAt || account.dailyCloudLimit <= 0)
         throw new AppError(

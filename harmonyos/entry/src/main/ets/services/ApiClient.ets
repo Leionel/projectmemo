@@ -12,7 +12,7 @@ export class ApiClient {
       'Content-Type': 'application/json',
     };
     // 公开账号接口不附带旧 Token；会话查询、退出、注销与数据导出仍需认证。
-    if (!path.startsWith('/api/auth/') || path === '/api/auth/me' || path === '/api/auth/logout' || path === '/api/auth/delete-account' || path === '/api/auth/export-data') {
+    if (!path.startsWith('/api/auth/') || path === '/api/auth/me' || path === '/api/auth/logout' || path === '/api/auth/delete-account' || path === '/api/auth/export-data' || path === '/api/auth/quota') {
       const token = SessionStore.getToken();
       if (token !== '' && token.length > 0) {
         headers['Authorization'] = `Bearer ${token}`;

@@ -19,7 +19,7 @@ import { ActionService } from '../services/ActionService';
 import { MemoryService } from '../services/MemoryService';
 import { SettingsService } from '../services/SettingsService';
 import { SessionStore } from '../services/SessionStore';
-import { AuthService } from '../services/AuthService';
+import { AuthService, AccountQuota } from '../services/AuthService';
 import { WidgetDataService } from '../services/WidgetDataService';
 import { GlobalFocusPanel } from '../components/GlobalFocusPanel';
 import { LoginView } from '../components/LoginView';
@@ -177,6 +177,8 @@ struct Index {
   @State deleteAccountError: string = '';
   // 数据导出与意见反馈
   @State exportBusy: boolean = false;
+  @State quota: AccountQuota | null = null;
+  @State quotaError: string = '';
   @State feedbackCategoryIndex: number = 1;
   @State feedbackContent: string = '';
   @State feedbackContact: string = '';
@@ -2186,6 +2188,19 @@ struct Index {
       this.InfoSheetRow('会话状态', '有效', PMColors.SUCCESS)
       this.InfoSheetRow('服务端地址', Constants.BASE_URL, PMColors.INK_PRIMARY)
 
+      if (this.quota !== null) {
+        this.InfoSheetRow('今日云端额度', `已用 ${this.quota.dailyUsed} / ${this.quota.dailyLimit}`, PMColors.INK_PRIMARY)
+        if (this.quota.globalProtectionActive) {
+          Text('今日云端总量已达保护上限，当前使用本地规则模式。')
+            .fontSize(PMFontSize.CAPTION)
+            .fontColor(PMColors.WARNING)
+            .lineHeight(18)
+            .width('100%')
+        }
+      } else if (this.quotaError !== '') {
+        this.InfoSheetRow('今日云端额度', '暂时无法读取', PMColors.INK_TERTIARY)
+      }
+
       Row({ space: PMSpacing.SM }) {
         Button(this.exportBusy ? '正在导出…' : '导出我的数据', { type: ButtonType.Normal })
           .fontSize(PMFontSize.SECONDARY)
@@ -2274,6 +2289,16 @@ struct Index {
       promptAction.showToast({ message: e instanceof ApiError ? e.message : '导出未完成，请稍后重试' });
     } finally {
       this.exportBusy = false;
+    }
+  }
+
+  private async loadAccountQuota(): Promise<void> {
+    this.quotaError = '';
+    try {
+      this.quota = await this.authService.getQuota();
+    } catch (e) {
+      this.quota = null;
+      this.quotaError = e instanceof ApiError ? e.message : '额度暂时无法读取';
     }
   }
 
@@ -2786,6 +2811,7 @@ struct Index {
         .onClick(() => {
           this.settingsSheetMode = 'account';
           this.showSettingsSheet = true;
+          void this.loadAccountQuota();
         })
         .accessibilityText('账号详情，点击查看会话状态并退出登录')
 

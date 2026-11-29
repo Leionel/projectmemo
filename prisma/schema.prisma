@@ -1069,6 +1069,13 @@ model FeedbackReport {
   @@index([userId, createdAt])
 }
 
+/// 网关级每日云调用硬熔断计数器：按北京时间自然日单行累计，跨用户共享上限。
+model GlobalCloudDailyUsage {
+  day       String   @id
+  used      Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
 
 // User-owned work guidance, not project facts or tool authorization.
 model AgentDirectiveEvent {

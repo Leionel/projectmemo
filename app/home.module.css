@@ -741,6 +741,22 @@
   font-size: 0.82rem;
   line-height: 1.5;
 }
+.footerRegistration {
+  padding-block-end: 1.25rem;
+  text-align: center;
+}
+.footerRegistration a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  color: var(--ink-soft);
+  font-size: 0.875rem;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.footerRegistration a:hover {
+  color: var(--teal);
+}
 
 /* ----------------------------------------------------------- 动效 */
 

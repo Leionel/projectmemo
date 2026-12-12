@@ -350,6 +350,11 @@ export default async function Home() {
           </nav>
           <p className={styles.footerMeta}>竞赛 · 科研 · 课程项目</p>
         </div>
+        <div className={`${styles.shell} ${styles.footerRegistration}`}>
+          <a className="focus-ring" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">
+            粤ICP备2026182493号
+          </a>
+        </div>
       </footer>
       <HomeMotion />
     </main>

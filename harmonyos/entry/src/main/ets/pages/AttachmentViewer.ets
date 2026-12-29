@@ -94,10 +94,21 @@ struct AttachmentViewer {
         if (!this.active || generation !== this.generation || SessionStore.getToken() !== this.session) return;
         // 路径不使用服务端文件名，离开页面即移除缓存。
         const context = getContext(this) as common.UIAbilityContext;
-        this.localPath = `${context.cacheDir}/attachment-${Date.now()}-${generation}`;
-        const file = fileIo.openSync(this.localPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-        try { fileIo.writeSync(file.fd, data); } finally { fileIo.closeSync(file); }
-        this.localUri = fileUri.getUriFromPath(this.localPath);
+        const path: string = `${context.cacheDir}/attachment-${Date.now()}-${generation}`;
+        const file: fileIo.File = await fileIo.open(path, fileIo.OpenMode.CREATE | fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+        try {
+          try {
+            if (!this.active || generation !== this.generation || SessionStore.getToken() !== this.session) return;
+            await fileIo.write(file.fd, data);
+          } finally { await fileIo.close(file); }
+          if (!this.active || generation !== this.generation || SessionStore.getToken() !== this.session) return;
+          this.localUri = fileUri.getUriFromPath(path);
+          this.localPath = path;
+        } finally {
+          if (this.localPath !== path) {
+            try { await fileIo.unlink(path); } catch (_) {}
+          }
+        }
       } catch (error) {
         if (this.active && generation === this.generation) this.originalError = error instanceof ApiError ? error.message : '原件暂时无法读取，请重试';
       }

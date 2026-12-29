@@ -227,8 +227,12 @@ struct OutcomeWorkbenchPage {
       const verified = await this.service.workbenchDelivery(this.missionId, output.id, output.revision, from);
       if (token !== SessionStore.getToken() || !SessionStore.isTokenValid()) return;
       if (verified.markdown !== next.markdown) { this.delivery = verified; this.notice = '交付稿有更新，请核对新版后再继续。'; return; }
-      const file = fileIo.openSync(destinations[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-      try { fileIo.writeSync(file.fd, verified.markdown); } finally { fileIo.closeSync(file); }
+      const file: fileIo.File = await fileIo.open(destinations[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+      try {
+        if (token !== SessionStore.getToken() || !SessionStore.isTokenValid()) return;
+        await fileIo.write(file.fd, verified.markdown);
+      } finally { await fileIo.close(file); }
+      if (token !== SessionStore.getToken() || !SessionStore.isTokenValid()) return;
       this.notice = '已保存交付稿。';
     } catch (error) {
       if (token === SessionStore.getToken()) { this.delivery = null; this.fail(error); }
